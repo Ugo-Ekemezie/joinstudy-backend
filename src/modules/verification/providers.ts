@@ -1,306 +1,297 @@
 import crypto from 'crypto';
 import AppError from '../../error-helpers/appError';
 import logger from '../../config/logger';
-import { config, env } from '../../config/env';
-import { matchesHash, randomOtp, sha256 } from '../../utils/hash';
+import { env } from '../../config/env';
 
 /**
- * Participant Stage 1: the outside companies that do verification. joinStudy keeps references
- * and results only. Codes and selfies live with the provider.
+ * Participant Stage 1: identity checks happen on Didit (didit.me). joinStudy keeps only the result, the session id,
+ * a one-way code of the ID number (to refuse it on a second account) and its last two digits.
+ * The ID photo, the NIN record and the selfie stay with Didit.
  *
- * - Phone: Termii (PHONE_PROVIDER=termii). SMS codes use Termii's Token API (Termii makes and checks the code).
- *   WhatsApp codes use Termii's WhatsApp OTP route when TERMII_WHATSAPP_FROM is set; otherwise they go by SMS.
- * - Selfie: Smile ID SmartSelfie registration (SELFIE_PROVIDER=smileid): liveness in the browser (Smile ID's web SDK),
- *   the result by webhook, and Smile Secure flags a face that's already on another account.
- * - Test providers stand in outside production, like Stripe's test mode; in production they refuse,
- *   so nobody is "verified" without a real check.
+ * Two Didit workflows, chosen by country:
+ * - Nigeria (DIDIT_WORKFLOW_NIN): the person types their NIN; Didit checks it against NIMC and matches a liveness
+ *   selfie to the NIMC photo. No document needed.
+ * - Everyone else (DIDIT_WORKFLOW_ID): a passport, national ID or driver's licence, plus a liveness selfie.
+ *
+ * The test provider stands in outside production (you choose the result) and refuses to run in production.
  */
 
-export type Channel = 'whatsapp' | 'sms';
+export type Method = 'nin' | 'document';
+export type DiditStatus = 'Not Started' | 'In Progress' | 'In Review' | 'Approved' | 'Declined' | 'Resubmitted' | 'Awaiting User' | 'Abandoned' | 'Expired' | 'Kyc Expired';
 
-export interface PhoneProvider {
-  name: string;
-  /** Sends a code to `to` (E.164, e.g. +2348035550142). Returns the provider's reference, and the channel actually used. */
-  send(to: string, channel: Channel): Promise<{ ref: string; channel?: Channel }>;
-  /** Checks a code against a reference. */
-  check(ref: string, code: string): Promise<'ok' | 'wrong' | 'expired'>;
+/** What we take from a finished check. */
+export interface IdentityResult {
+  status: DiditStatus;
+  method: Method;
+  /** The ID number (NIN, or the document's number) and the country that issued it (ISO alpha-3). */
+  number: string | null;
+  issuingState: string | null;
+  firstName: string | null;
+  lastName: string | null;
+  dateOfBirth: string | null; // YYYY-MM-DD
+  /** Didit's own warnings worth a human look (e.g. a face seen on another session). */
+  flags: string[];
 }
 
-export type SelfieOutcome = 'verified' | 'retry' | 'review' | 'duplicate';
-
-/** What the browser needs to open Smile ID's camera (window.SmileIdentity). */
-export interface SelfieSdk {
-  provider: 'smileid';
-  product: 'smartselfie';
-  environment: 'sandbox' | 'production';
-  partnerId: string;
-  callbackUrl: string;
-  partner: { name: string; logoUrl: string; policyUrl: string };
+export interface IdentityProvider {
+  name: 'didit' | 'test';
+  /** Opens a session and returns where to send the person. */
+  start(input: { participantId: string; method: Method; returnUrl: string; email?: string; firstName?: string; lastName?: string; nin?: string }): Promise<{ sessionId: string; url: string | null }>;
+  /** The result of a session, from the provider (never from the browser). */
+  result(sessionId: string): Promise<IdentityResult>;
 }
 
-export interface SelfieProvider {
-  name: string;
-  /** Opens a selfie session. `mode: 'test'` shows test controls; `mode: 'sdk'` opens the provider's camera with `clientToken`. */
-  start(participantRef: string): Promise<{ session: string; mode: 'test' | 'sdk'; clientToken?: string; sdk?: SelfieSdk }>;
-  /**
-   * The outcome of a finished session. The test one takes it from the request; real providers report by webhook,
-   * so this returns 'pending' until the webhook arrives.
-   */
-  result(session: string, input: { testOutcome?: SelfieOutcome }): Promise<{ outcome: SelfieOutcome | 'pending'; ref: string }>;
-}
+/** NIN for Nigerians; an ID document for everyone else. */
+export const methodFor = (country?: string | null): Method => (country === 'Nigeria' ? 'nin' : 'document');
 
-const notInProduction = (what: string) => {
-  if (env.NODE_ENV === 'production') {
-    throw new AppError(`${what} isn't set up yet. Please try again later.`, 503, 'verification_unavailable');
-  }
-};
+// ---------- Didit ----------
 
-/* ---------- test phone provider: codes go to the log ---------- */
+const diditBase = () => env.DIDIT_BASE_URL.replace(/\/$/, '');
 
-const testCodes = new Map<string, { hash: string; to: string; expires: number }>();
-const lastCodeTo = new Map<string, string>();
-
-export const testPhone: PhoneProvider = {
-  name: 'test',
-  async send(to, channel) {
-    notInProduction('Phone verification');
-    const code = randomOtp();
-    const ref = crypto.randomUUID();
-    testCodes.set(ref, { hash: sha256(code), to, expires: Date.now() + 10 * 60 * 1000 });
-    lastCodeTo.set(to, code);
-    logger.info({ to, channel, code }, `📱 Verification code ${code} for ${to} by ${channel} (test provider, not sent)`);
-    return { ref };
-  },
-  async check(ref, code) {
-    const c = testCodes.get(ref);
-    if (!c || c.expires < Date.now()) return 'expired';
-    if (!matchesHash(code, c.hash)) return 'wrong';
-    testCodes.delete(ref);
-    return 'ok';
-  },
-};
-
-/** Tests only: the last code the test provider "sent" to a number. */
-export const lastTestCode = (to: string) => lastCodeTo.get(to);
-
-/* ---------- test selfie provider: you choose the result ---------- */
-
-export const testSelfie: SelfieProvider = {
-  name: 'test',
-  async start() {
-    notInProduction('Selfie verification');
-    return { session: crypto.randomUUID(), mode: 'test' };
-  },
-  async result(session, input) {
-    notInProduction('Selfie verification');
-    return { outcome: input.testOutcome || 'verified', ref: `test_${session.slice(0, 8)}` };
-  },
-};
-
-/* ---------- Termii (SMS and WhatsApp codes) ---------- */
-
-const CODE_MINUTES = 10;
-const digits = (e164: string) => e164.replace(/^\+/, '');
-/** Our own WhatsApp codes: only a keyed hash and the expiry are kept, inside the reference. */
-const waHash = (ref: string, code: string) => crypto.createHmac('sha256', config.phoneHashSecret).update(`${ref}:${code}`).digest('hex');
-
-import axios from 'axios';
-
-async function termii(path: string, body: Record<string, unknown>) {
-  if (!env.TERMII_API_KEY) {
-    throw new AppError('Phone verification isn’t set up yet. Please try again later.', 503, 'verification_unavailable');
-  }
-
-  // Clean the base URL and join it with the path safely
-  const baseUrl = env.TERMII_BASE_URL.replace(/\/$/, '');
-  const cleanPath = path.startsWith('/') ? path : `/${path}`;
-  const fullUrl = `${baseUrl}${cleanPath}`;
-
-  // 🔍 DEBUG LOG: See the exact URL being built
-  console.log('🚀 Termii Request Details:', {
-    builtFullUrl: fullUrl,
-    configuredBaseUrl: env.TERMII_BASE_URL,
-    passedPath: path
+async function didit(path: string, body?: unknown) {
+  if (!env.DIDIT_API_KEY) throw new AppError('Verification isn’t set up yet. Please try again later.', 503, 'verification_unavailable');
+  const res = await fetch(`${diditBase()}/v3/${path.replace(/^\//, '')}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'x-api-key': env.DIDIT_API_KEY, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
   });
-
+  let data: any = null;
   try {
-    const response = await axios.post(
-      fullUrl,
-      {
-        api_key: env.TERMII_API_KEY,
-        ...body,
-      },
-      {
-        headers: { 'Content-Type': 'application/json' },
-        timeout: 15000, // 15 seconds timeout matching your AbortSignal
-      }
-    );
-
-    return { 
-      ok: true, 
-      status: response.status, 
-      data: response.data 
-    };
-  } catch (error: any) {
-    // Log the breakdown of what failed
-    
-    throw new AppError('We couldn’t send the code just now. Try again in a minute.', 502, 'sms_failed');
+    data = await res.json();
+  } catch {
+    data = null;
   }
+  if (!res.ok) {
+    logger.warn({ path, status: res.status, data }, 'Didit said no');
+    throw new AppError('The identity check couldn’t start. Try again in a minute.', 502, 'verification_provider_error');
+  }
+  return data;
 }
 
+const clean = (v: unknown) => (v == null || v === '' ? null : String(v).trim());
+const digitsOrAlnum = (v: unknown) => {
+  const s = clean(v);
+  return s ? s.toUpperCase().replace(/[^A-Z0-9]/g, '') || null : null;
+};
 
-export const termiiPhone: PhoneProvider = {
-  name: 'termii',
-  async send(to, channel) {
-    // 1. If it's a WhatsApp request, keep your custom working logic
-    if (channel === 'whatsapp' && env.TERMII_WHATSAPP_FROM) {
-      const code = randomOtp();
-      const id = crypto.randomUUID();
-      const expires = Date.now() + CODE_MINUTES * 60 * 1000;
-      const r = await termii('/api/sms/send', { 
-        to: digits(to), // ensure digits format
-        from: env.TERMII_WHATSAPP_FROM, 
-        sms: `Your joinStudy code is ${code}. It expires in ${CODE_MINUTES} minutes. Never share it with anyone.`, 
-        type: 'plain', 
-        channel: 'whatsapp_otp' 
-      });
-      if (!r.ok || (r.data.code && r.data.code !== 'ok')) {
-        logger.error({ status: r.status, data: r.data }, 'Termii WhatsApp code failed');
-        throw new AppError('We couldn’t send a WhatsApp code to this number. Try “Text me instead”.', 502, 'whatsapp_failed');
-      }
-      return { ref: `wa:${id}:${expires}:${waHash(id, code)}`, channel: 'whatsapp' };
-    }
+/** Turns Didit's decision into what we keep. Works on the webhook's `decision` and on GET /session/{id}/decision/. */
+export function parseDecision(d: any, method: Method): IdentityResult {
+  const idv = (d?.id_verifications || d?.id_verification ? [].concat(d.id_verifications || d.id_verification) : [])[0] as any;
+  const dbv = (d?.database_validations || d?.database_validation ? [].concat(d.database_validations || d.database_validation) : [])[0] as any;
+  const screened = dbv?.screened_data || {};
+  // Didit's cleaned registry record always names the number `identification_number`; screened_data (what was
+  // checked) uses a country-specific key.
+  const source = (dbv?.validations || []).find((v: any) => v?.source_data)?.source_data || {};
+  const number =
+    method === 'nin'
+      ? digitsOrAlnum(source.identification_number ?? screened.national_id ?? screened.identification_number ?? screened.personal_number ?? screened.document_number ?? source.national_id ?? source.nin ?? idv?.personal_number ?? idv?.document_number)
+      : digitsOrAlnum(idv?.document_number ?? idv?.personal_number);
+  const warn = (list: any[]) => list.flatMap((x: any) => (x?.warnings || []).map((w: any) => String(w?.risk || w?.short_description || w)));
+  const flags = [...warn([].concat(d?.liveness_checks || [])), ...warn([].concat(d?.face_matches || [])), ...warn(idv ? [idv] : [])].filter((w) => /DUPLICAT|BLOCKLIST|SAME_FACE|MULTIPLE_ACCOUNT/i.test(w));
+  return {
+    status: d?.status,
+    method,
+    number,
+    issuingState: clean(idv?.issuing_state ?? dbv?.issuing_state ?? (method === 'nin' ? 'NGA' : null)),
+    firstName: clean(idv?.first_name ?? screened.first_name ?? source.first_name),
+    lastName: clean(idv?.last_name ?? screened.last_name ?? source.last_name),
+    dateOfBirth: clean(idv?.date_of_birth ?? screened.date_of_birth ?? source.date_of_birth),
+    flags,
+  };
+}
 
-    // 2. Standard SMS Flow (Patterned after your working script)
-    if (!env.TERMII_SENDER_ID) {
-      throw new AppError('Phone verification isn’t set up yet. Please try again later.', 503, 'verification_unavailable');
-    }
+const workflowFor = (method: Method) => (method === 'nin' ? env.DIDIT_WORKFLOW_NIN : env.DIDIT_WORKFLOW_ID);
 
-    // Generate a real OTP code locally so we can track it natively
-    const code = randomOtp(); 
-    const id = crypto.randomUUID();
-    const expires = Date.now() + CODE_MINUTES * 60 * 1000;
-    const message = `Your joinStudy code is ${code}. It expires in ${CODE_MINUTES} minutes. Never share it with anyone.`;
-
-    // Format phone number exactly like your working script (e.g., stripping + and adding 234)
-    let formattedPhone = to.replace(/\D/g, "");
-    if (formattedPhone.startsWith("0")) {
-      formattedPhone = "234" + formattedPhone.slice(1);
-    }
-
-    // Hit the generic SMS endpoint with the compiled message containing the actual code
-    const r = await termii('/api/sms/send', {
-      to: formattedPhone,
-      from: env.TERMII_SENDER_ID,
-      channel: env.TERMII_CHANNEL || 'generic', // Fallback to 'generic' like your script
-      type: 'plain',
-      sms: message,
+export const diditIdentity: IdentityProvider = {
+  name: 'didit',
+  async start({ participantId, method, returnUrl, email, firstName, lastName, nin }) {
+    const workflow_id = workflowFor(method);
+    if (!workflow_id) throw new AppError('Verification isn’t set up yet. Please try again later.', 503, 'verification_unavailable');
+    const s = await didit('session/', {
+      workflow_id,
+      vendor_data: participantId,
+      callback: returnUrl,
+      metadata: { method },
+      contact_details: email ? { email, send_notification_emails: false } : undefined,
+      // Lets Didit flag a name that doesn't match the account; Nigerians' documents are Nigerian.
+      // nin: the number they just typed on joinStudy, so they don't type it again on Didit.
+      expected_details: { first_name: firstName || undefined, last_name: lastName || undefined, ...(method === 'nin' ? { id_country: 'NGA', ...(nin ? { identification_number: nin } : {}) } : {}) },
     });
-
-    // Check if the delivery payload succeeded from the response body 
-    // Termii's generic send returns data like { message_id: "...", status: 200 } on success
-    if (!r.ok || (r.data.code && r.data.code !== 'ok' && !r.data.message_id)) {
-      logger.error({ status: r.status, data: r.data }, 'Termii SMS code failed');
-      throw new AppError('We couldn’t send a text to this number. Check it and try again.', 502, 'sms_failed');
-    }
-
-    // Return a statutory custom reference string containing the hash, identical to your WhatsApp strategy
-    return { ref: `sms:${id}:${expires}:${waHash(id, code)}`, channel: 'sms' };
+    return { sessionId: String(s.session_id), url: String(s.url) };
   },
-
-  async check(ref, code) {
-    // Both routes now verify instantly using your local crypto hmac signature
-    if (ref.startsWith('wa:') || ref.startsWith('sms:')) {
-      const [, id, expires, hash] = ref.split(':');
-      
-      if (Number(expires) < Date.now()) return 'expired';
-      
-      const ok = crypto.timingSafeEqual(Buffer.from(waHash(id, code)), Buffer.from(hash));
-      return ok ? 'ok' : 'wrong';
-    }
-    
-    return 'expired';
+  async result(sessionId) {
+    const d = await didit(`session/${encodeURIComponent(sessionId)}/decision/`);
+    const method: Method = d?.metadata?.method === 'nin' || (d?.database_validations || []).length ? 'nin' : 'document';
+    return parseDecision(d, method);
   },
 };
 
+/** Canonical JSON for X-Signature-V2: keys sorted at every level, no spaces, Unicode kept as is. */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.keys(value as object)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${canonicalJson((value as any)[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value);
+}
 
-/* ---------- Smile ID (selfie: liveness + one face per account) ---------- */
+const same = (a: string, b: string) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 
-const smileBase = () => (env.SMILEID_BASE_URL || (env.SMILEID_ENV === 'production' ? 'https://api.smileidentity.com' : 'https://testapi.smileidentity.com')).replace(/\/$/, '');
-
-export const smileSelfie: SelfieProvider = {
-  name: 'smileid',
-  async start(participantRef) {
-    if (!env.SMILEID_PARTNER_ID || !env.SMILEID_API_KEY || !env.SMILEID_CALLBACK_URL) {
-      throw new AppError('Selfie verification isn’t set up yet. Please try again later.', 503, 'verification_unavailable');
+/**
+ * Didit signs each webhook with the destination's secret: X-Signature-V2 over the canonical JSON (preferred) and
+ * X-Signature over the raw body. Either must match, and X-Timestamp must be within 5 minutes.
+ */
+export function diditSignatureOk(raw: Buffer, headers: Record<string, unknown>, now = Date.now()) {
+  const secret = env.DIDIT_WEBHOOK_SECRET;
+  if (!secret) return false;
+  const h = (k: string) => String(headers[k] ?? '').trim();
+  const ts = Number(h('x-timestamp'));
+  if (h('x-timestamp') && (!Number.isFinite(ts) || Math.abs(now / 1000 - ts) > 300)) return false;
+  const v2 = h('x-signature-v2');
+  if (v2) {
+    try {
+      const expected = crypto.createHmac('sha256', secret).update(canonicalJson(JSON.parse(raw.toString('utf8'))), 'utf8').digest('hex');
+      if (same(v2, expected)) return true;
+    } catch {
+      /* not JSON */
     }
-    const jobId = `js_${crypto.randomUUID()}`;
+  }
+  const v1 = h('x-signature');
+  return Boolean(v1) && same(v1, crypto.createHmac('sha256', secret).update(raw).digest('hex'));
+}
+
+// ---------- NIN lookup (Nigeria): typed on joinStudy, checked against NIMC, no redirect ----------
+
+/**
+ * What NIMC said about a typed NIN, through Didit's Database Validation API (service nga_national_id).
+ * match: the NIN exists and the name matches. partial: the NIN exists but the name or birth date only partly
+ * matches. no_match: no such NIN (or a different person). unavailable: NIMC or Didit didn't answer (try later,
+ * not billed). invalid: the registry refused the input.
+ */
+export interface NinLookup {
+  outcome: 'match' | 'partial' | 'no_match' | 'unavailable' | 'invalid';
+  nameMatch: 'full_match' | 'partial_match' | 'no_match' | null;
+  birthMatch: 'full_match' | 'partial_match' | 'no_match' | null;
+  /** The NIMC record's names and birth date (never stored; compared with the account, then dropped). */
+  firstName: string | null;
+  lastName: string | null;
+  middleName: string | null;
+  dateOfBirth: string | null;
+}
+export interface NinLookupProvider {
+  name: 'didit' | 'test';
+  lookup(input: { nin: string; firstName: string; lastName: string; dateOfBirth?: string | null; participantId: string }): Promise<NinLookup>;
+}
+
+/** Turns Didit's database_validation answer into a NinLookup. */
+export function parseNinLookup(body: any): NinLookup {
+  const dv = body?.database_validation || (body?.database_validations || [])[0] || {};
+  const v = (dv.validations || []).find((x: any) => x?.service_id === 'nga_national_id') || (dv.validations || [])[0] || {};
+  const code = String(v.outcome_code || '').toUpperCase();
+  const field = (k: string) => {
+    const x = String(v.validation?.[k] || '').toLowerCase();
+    return x === 'full_match' || x === 'partial_match' || x === 'no_match' ? (x as NinLookup['nameMatch']) : null;
+  };
+  const src = v.source_data || {};
+  const base = { nameMatch: field('full_name'), birthMatch: field('date_of_birth'), firstName: clean(src.first_name), lastName: clean(src.last_name), middleName: clean(src.middle_name), dateOfBirth: clean(src.date_of_birth) };
+  if (code === 'REGISTRY_UNAVAILABLE' || code === 'REGISTRY_ERROR' || code === 'INCONCLUSIVE') return { outcome: code === 'INCONCLUSIVE' ? 'partial' : 'unavailable', ...base };
+  if (code === 'INVALID_INPUT' || code === 'INVALID_DOCUMENT_FORMAT') return { outcome: 'invalid', ...base };
+  if (code === 'NO_MATCH' || dv.status === 'Declined') return { outcome: 'no_match', ...base };
+  if (code === 'MATCH' && base.nameMatch === 'full_match' && base.birthMatch !== 'no_match' && base.birthMatch !== 'partial_match') return { outcome: 'match', ...base };
+  if (code === 'MATCH' || code === 'PARTIAL_MATCH') return { outcome: 'partial', ...base };
+  return { outcome: 'unavailable', ...base };
+}
+
+export const diditNinLookup: NinLookupProvider = {
+  name: 'didit',
+  async lookup({ nin, firstName, lastName, dateOfBirth, participantId }) {
+    if (!env.DIDIT_API_KEY) throw new AppError('Verification isn’t set up yet. Please try again later.', 503, 'verification_unavailable');
     const form = new FormData();
-    form.append('user_id', participantRef);
-    form.append('product', 'smart_selfie_registration');
-    form.append('partner_params', JSON.stringify({ job_id: jobId, user_id: participantRef }));
-    form.append('payload', JSON.stringify({ callback_url: env.SMILEID_CALLBACK_URL }));
+    form.set('issuing_state', 'NGA');
+    form.set('services', 'nga_national_id');
+    form.set('first_name', firstName);
+    form.set('last_name', lastName);
+    form.set('national_id', nin);
+    if (dateOfBirth) form.set('date_of_birth', dateOfBirth);
+    form.set('vendor_data', participantId);
     let res: Response;
     try {
-      res = await fetch(`${smileBase()}/v3/token`, {
-        method: 'POST',
-        headers: { 'smileid-partner-id': env.SMILEID_PARTNER_ID, 'smileid-api-key': env.SMILEID_API_KEY },
-        body: form,
-        signal: AbortSignal.timeout(15000),
-      });
-    } catch (error) {
-      logger.error({ error }, 'Smile ID could not be reached');
-      throw new AppError('The selfie check isn’t available right now. Try again in a minute.', 502, 'selfie_unavailable');
+      res = await fetch(`${diditBase()}/v3/database-validation/`, { method: 'POST', headers: { 'x-api-key': env.DIDIT_API_KEY, Accept: 'application/json' }, body: form });
+      console.log({res})
+    } catch {
+      return { outcome: 'unavailable', nameMatch: null, birthMatch: null, firstName: null, lastName: null, middleName: null, dateOfBirth: null };
     }
-    const data: any = await res.json().catch(() => ({}));
-    if (!res.ok || !data.token) {
-      logger.error({ status: res.status, data }, 'Smile ID token failed');
-      throw new AppError('The selfie check isn’t available right now. Try again in a minute.', 502, 'selfie_unavailable');
+    let data: any = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
     }
-    return {
-      session: jobId,
-      mode: 'sdk',
-      clientToken: data.token,
-      sdk: {
-        provider: 'smileid',
-        product: 'smartselfie',
-        environment: env.SMILEID_ENV,
-        partnerId: env.SMILEID_PARTNER_ID,
-        callbackUrl: env.SMILEID_CALLBACK_URL,
-        partner: { name: env.SMILEID_COMPANY_NAME, logoUrl: env.SMILEID_LOGO_URL, policyUrl: env.SMILEID_POLICY_URL },
-      },
-    };
-  },
-  // The result comes by webhook (smileWebhookOutcome); until then the selfie is being checked.
-  async result(session) {
-    return { outcome: 'pending', ref: session };
+    if (res.status === 400) return { outcome: 'invalid', nameMatch: null, birthMatch: null, firstName: null, lastName: null, middleName: null, dateOfBirth: null };
+    if (!res.ok) {
+      logger.warn({ status: res.status }, 'Didit NIN lookup failed'); // never log the NIN
+      return { outcome: 'unavailable', nameMatch: null, birthMatch: null, firstName: null, lastName: null, middleName: null, dateOfBirth: null };
+    }
+    return parseNinLookup(data);
   },
 };
 
-/** A webhook really from Smile ID: base64 HMAC-SHA256 of timestamp + partner ID + "sid_request", keyed with the API key. */
-export function smileSignatureOk(timestamp?: string, signature?: string) {
-  if (!timestamp || !signature || !env.SMILEID_PARTNER_ID || !env.SMILEID_API_KEY) return false;
-  const expected = crypto.createHmac('sha256', env.SMILEID_API_KEY).update(timestamp + env.SMILEID_PARTNER_ID + 'sid_request').digest('base64');
-  const a = Buffer.from(expected);
-  const b = Buffer.from(signature);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
 /**
- * Turns a SmartSelfie registration webhook into our outcome.
- * status: clear | attention | block | error. smile_secure.status 'attention' with reason 'same-face' = another account.
+ * Test NIN lookups (outside production). NINs starting 000: not found. Ending 77: the name only partly matches.
+ * Ending 88: NIMC not answering. Anything else: a match with the account's own name.
  */
-export function smileOutcome(body: any): { jobId: string | null; outcome: SelfieOutcome; ref: string } {
-  const jobId = body?.partner_params?.job_id || null;
-  const ref = String(body?.smile_job_id || body?.job_id || body?.id || jobId || '');
-  const secure = body?.smile_secure || body?.antifraud?.smile_secure || {};
-  const sameFace = JSON.stringify(secure.suspect_users || secure.reasons || []).includes('same-face');
-  const status = String(body?.status || '').toLowerCase();
-  if (sameFace || (secure.status === 'attention' && (secure.suspect_users || []).length)) return { jobId, outcome: 'duplicate', ref };
-  if (status === 'clear') return { jobId, outcome: 'verified', ref };
-  if (status === 'attention') return { jobId, outcome: 'review', ref };
-  return { jobId, outcome: 'retry', ref }; // block (liveness failed) or error: try again
-}
+export const testNinLookup: NinLookupProvider = {
+  name: 'test',
+  async lookup({ nin, firstName, lastName, dateOfBirth }) {
+    if (env.NODE_ENV === 'production') throw new AppError('Verification isn’t set up yet. Please try again later.', 503, 'verification_unavailable');
+    const none = { firstName: null, lastName: null, middleName: null, dateOfBirth: null };
+    if (nin.startsWith('000')) return { outcome: 'no_match', nameMatch: 'no_match', birthMatch: null, ...none };
+    if (nin.endsWith('88')) return { outcome: 'unavailable', nameMatch: null, birthMatch: null, ...none };
+    if (nin.endsWith('77')) return { outcome: 'partial', nameMatch: 'partial_match', birthMatch: 'full_match', firstName: firstName.toUpperCase(), lastName: 'OKONKWO', middleName: null, dateOfBirth: dateOfBirth || null };
+    return { outcome: 'match', nameMatch: 'full_match', birthMatch: dateOfBirth ? 'full_match' : null, firstName: firstName.toUpperCase(), lastName: lastName.toUpperCase(), middleName: null, dateOfBirth: dateOfBirth || null };
+  },
+};
 
-export const phoneProvider = (): PhoneProvider => (env.PHONE_PROVIDER === 'termii' ? termiiPhone : testPhone);
-export const selfieProvider = (): SelfieProvider => (env.SELFIE_PROVIDER === 'smileid' ? smileSelfie : testSelfie);
+export const ninLookupProvider = (): NinLookupProvider =>
+  env.VERIFY_PROVIDER === 'didit' && (env.DIDIT_API_KEY || env.NODE_ENV === 'production') ? diditNinLookup : testNinLookup;
+
+// ---------- Test (outside production only) ----------
+
+const testSessions = new Map<string, { method: Method; outcome?: DiditStatus; number?: string }>();
+
+export const testIdentity: IdentityProvider & { finish(sessionId: string, outcome: 'Approved' | 'Declined' | 'In Review', number?: string): void } = {
+  name: 'test',
+  async start({ method }) {
+    if (env.NODE_ENV === 'production') throw new AppError('Verification isn’t set up yet. Please try again later.', 503, 'verification_unavailable');
+    const sessionId = `test_${crypto.randomUUID()}`;
+    testSessions.set(sessionId, { method });
+    return { sessionId, url: null };
+  },
+  finish(sessionId, outcome, number) {
+    const s = testSessions.get(sessionId);
+    if (!s) return;
+    s.outcome = outcome;
+    // Pass the same number twice to try the one-ID-per-account rule.
+    s.number = number || String(Math.floor(1e10 + Math.random() * 9e10));
+  },
+  async result(sessionId) {
+    const s = testSessions.get(sessionId);
+    return {
+      status: (s?.outcome || 'In Progress') as DiditStatus,
+      method: s?.method || 'document',
+      number: s?.number || null,
+      issuingState: s?.method === 'nin' ? 'NGA' : 'GHA',
+      firstName: null,
+      lastName: null,
+      dateOfBirth: null,
+      flags: [],
+    };
+  },
+};
+
+/** Didit when chosen and set up; outside production, the test provider stands in until the key is added. */
+export const identityProvider = (): IdentityProvider =>
+  env.VERIFY_PROVIDER === 'didit' && (env.DIDIT_API_KEY || env.NODE_ENV === 'production') ? diditIdentity : testIdentity;

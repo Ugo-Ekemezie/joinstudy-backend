@@ -7,7 +7,7 @@ import { signAccessToken } from '../../utils/jwt';
 import { ParticipantModel } from '../../modules/user/models/participant.model';
 import { SurveyActionModel, SurveyModel } from '../../modules/survey/survey.model';
 import { TransactionModel } from '../../modules/wallet/transaction.model';
-import { approve } from '../../modules/billing/launch.service';
+import { goLive } from '../../modules/billing/launch.service';
 import { BookingModel } from '../../modules/run/booking.model';
 import { autoApproveDue, sendReviewReminders } from '../../modules/review/review.service';
 
@@ -43,7 +43,7 @@ async function liveStudy(auth: Auth, method: string, plan: Record<string, object
   for (const step of ['basics', 'audience', 'setup', 'pay']) await api.put(`/api/surveys/${id}/plan/${step}`).set(auth).send({ data: full[step], final: true }).expect(200);
   const r = await api.post(`/api/surveys/${id}/launch/pay`).set(auth).send({ method: 'card', agree: true, receipt: RECEIPT }).expect(201);
   await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(auth).expect(200);
-  await approve(id);
+  await goLive(id);
   return id;
 }
 const SURVEY = (review = 'manual') => ({ setup: { url: 'https://forms.example/lagos', minutes: 15, devices: ['phone'] }, pay: { perPerson: 1000, places: 10, review } });

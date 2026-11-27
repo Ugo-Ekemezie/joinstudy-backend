@@ -21,7 +21,9 @@ const fundingSchema = new Schema(
     currency: { type: String, required: true },
     breakdown: { places: Number, perPerson: Number, pay: Number, feeRate: Number, fee: Number, total: Number },
     receipt: { name: String, organization: String, email: String, cc: String, reference: String, country: String },
-    provider: { type: String, enum: ['stripe', 'test', 'bank'] },
+    provider: { type: String, enum: ['flutterwave', 'stripe', 'test', 'bank'] },
+    providerTxId: String, // Flutterwave's own id for the charge (needed for refunds)
+    checkoutUrl: String, // Flutterwave's hosted page, switched off if this payment is replaced
     providerRef: { type: String, index: true },
     number: { type: String, unique: true, sparse: true }, // JS-2026-0001: invoice and receipt number
     paidAt: Date,

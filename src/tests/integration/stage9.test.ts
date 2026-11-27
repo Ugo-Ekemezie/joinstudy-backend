@@ -8,7 +8,7 @@ import { FundingModel } from '../../modules/billing/funding.model';
 import { MembershipModel } from '../../modules/team/membership.model';
 import { ResearcherModel } from '../../modules/user/models/researcher.model';
 import { studyContact } from '../../modules/team/contact';
-import { approve } from '../../modules/billing/launch.service';
+import { goLive } from '../../modules/billing/launch.service';
 
 /** Stage 9: account. Workspaces and roles, invites, settings (name, email, password, emails, closing), billing details. */
 const api = request(app);
@@ -140,7 +140,7 @@ describe('a team workspace', () => {
     await api.put('/api/researchers/me/email-prefs').set(tunde.auth).send({ messages: false }).expect(200);
     expect(await studyContact(s, 'messages')).toBeNull();
     expect(await studyContact(s, 'bookings')).toBe('tunde9@unilag.edu.ng');
-    await approve(studyId);
+    await goLive(studyId);
     expect(lastMail('tunde9@unilag.edu.ng', /Your study is live/)).toBeTruthy();
   });
 
@@ -196,7 +196,7 @@ describe('settings', () => {
     const id = await plannedStudy(me.auth);
     const r = await api.post(`/api/surveys/${id}/launch/pay`).set(me.auth).send({ method: 'card', agree: true, receipt: { ...RECEIPT, email: me.email } }).expect(201);
     await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(me.auth).expect(200);
-    await approve(id);
+    await goLive(id);
     const b = (await api.get('/api/researchers/me/close').set(me.auth).expect(200)).body.data;
     expect(b).toMatchObject({ canClose: false, reasons: ['1 live study: close it first'] });
     expect((await api.post('/api/researchers/me/close').set(me.auth).send({ confirm: 'CLOSE', password: 'new-pass-123' }).expect(409)).body.code).toBe('cannot_close');

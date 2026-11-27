@@ -97,7 +97,7 @@ export async function attachReferral(kind: Kind, user: any, rawCode?: unknown) {
     if (!referrer || referrer.closedAt || String(referrer._id) === String(user._id)) return null;
     await models[kind].updateOne({ _id: user._id }, { $set: { referredBy: referrer._id } });
     const d = domainOf(user.email);
-    // Researchers only: participants who share a work domain are told apart by verification (phone and selfie).
+    // Researchers only: participants who share a work domain are told apart by verification (one ID per account).
     const sameDomain = kind === 'researcher' && d && !PUBLIC_DOMAINS.has(d) && d === domainOf(referrer.email);
     const row = await ReferralModel.create({
       type: kind,

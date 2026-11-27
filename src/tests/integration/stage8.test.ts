@@ -8,7 +8,7 @@ import { ParticipantModel } from '../../modules/user/models/participant.model';
 import { SurveyActionModel, SurveyModel } from '../../modules/survey/survey.model';
 import { TransactionModel } from '../../modules/wallet/transaction.model';
 import { FundingModel } from '../../modules/billing/funding.model';
-import { approve } from '../../modules/billing/launch.service';
+import { goLive } from '../../modules/billing/launch.service';
 import { closeAndSettleDue } from '../../modules/finish/finish.service';
 
 /** Stage 8: finish. Close (early, full, date), settle unused money (credit or card), results CSV, statement, run again. */
@@ -48,7 +48,7 @@ async function liveStudy(auth: Auth, places: number, email: string, payExtra = {
   }
   const r = await api.post(`/api/surveys/${id}/launch/pay`).set(auth).send({ method: 'card', useCredit, agree: true, receipt: { name: 'Ada Obi', email, country: 'Nigeria', reference: 'NSF-2231457' } }).expect(201);
   if (r.body.data.status === 'pending') await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(auth).expect(200);
-  await approve(id);
+  await goLive(id);
   return id;
 }
 /** Screens in (answer "Car"), starts and finishes through the finish link. */
@@ -143,7 +143,8 @@ describe('closing early, then settling back to the card', () => {
     expect(r.text).not.toMatch(/@example\.com/);
     const approvedOnly = await api.get(`/api/surveys/${id}/results.csv?show=approved`).set(auth).expect(200);
     expect(approvedOnly.text.trim().split('\r\n')).toHaveLength(3);
-    await api.get(`/api/surveys/${id}/results.csv`).set(await researcher('kemi8@lagoslabs.ng')).expect(404);
+    const stranger = await researcher('kemi8@lagoslabs.ng');
+    await api.get(`/api/surveys/${id}/results.csv`).set(stranger).expect(404);
   });
 
   it('the final statement adds up to a zero balance', async () => {

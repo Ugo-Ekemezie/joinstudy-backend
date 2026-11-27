@@ -84,7 +84,7 @@ const signed = (event: object) => {
   return { raw, header: `t=${t},v1=${sig}` };
 };
 
-const saved = { sk: env.STRIPE_SECRET_KEY, pk: env.STRIPE_PUBLISHABLE_KEY, node: env.NODE_ENV };
+const saved = { sk: env.STRIPE_SECRET_KEY, pk: env.STRIPE_PUBLISHABLE_KEY, node: env.NODE_ENV, provider: env.PAYMENT_PROVIDER };
 beforeAll(async () => {
   await connectDB(process.env.MONGO_URI!.replace(/\/[^/]*$/, '/joinstudy_alpha_test'));
   await mongoose.connection.dropDatabase();
@@ -92,22 +92,23 @@ beforeAll(async () => {
   process.env.STRIPE_API_BASE = await startFakeStripe();
 });
 afterAll(async () => {
-  Object.assign(env, { STRIPE_SECRET_KEY: saved.sk, STRIPE_PUBLISHABLE_KEY: saved.pk, NODE_ENV: saved.node });
+  Object.assign(env, { STRIPE_SECRET_KEY: saved.sk, STRIPE_PUBLISHABLE_KEY: saved.pk, NODE_ENV: saved.node, PAYMENT_PROVIDER: saved.provider });
   delete process.env.STRIPE_API_BASE;
   fake.close();
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
 });
 
-describe('card payments in production mode', () => {
+// Stripe is switched off by default (Flutterwave takes cards); these check it still works when chosen.
+describe('card payments in production mode (Stripe chosen)', () => {
   let auth: Auth;
   beforeAll(async () => {
     ({ auth } = await researcher('ada.alpha@ufl.edu'));
   });
-  afterEach(() => Object.assign(env, { STRIPE_SECRET_KEY: saved.sk, STRIPE_PUBLISHABLE_KEY: saved.pk, NODE_ENV: saved.node }));
+  afterEach(() => Object.assign(env, { STRIPE_SECRET_KEY: saved.sk, STRIPE_PUBLISHABLE_KEY: saved.pk, NODE_ENV: saved.node, PAYMENT_PROVIDER: saved.provider }));
 
   it('without Stripe keys in production, cards are off and an invoice still works', async () => {
-    Object.assign(env, { NODE_ENV: 'production', STRIPE_SECRET_KEY: undefined, STRIPE_PUBLISHABLE_KEY: undefined });
+    Object.assign(env, { NODE_ENV: 'production', STRIPE_SECRET_KEY: undefined, STRIPE_PUBLISHABLE_KEY: undefined, PAYMENT_PROVIDER: 'stripe' });
     const id = await readyStudy(auth);
     expect((await api.get(`/api/surveys/${id}/launch`).set(auth).expect(200)).body.data.payments.cards).toBe('unavailable');
     expect((await payCard(auth, id).expect(503)).body.code).toBe('payments_unavailable');
@@ -118,13 +119,13 @@ describe('card payments in production mode', () => {
   });
 
   it('with only the secret key, cards are off too (the card form needs the publishable key)', async () => {
-    Object.assign(env, { NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_PUBLISHABLE_KEY: undefined });
+    Object.assign(env, { NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_PUBLISHABLE_KEY: undefined, PAYMENT_PROVIDER: 'stripe' });
     const id = await readyStudy(auth);
     expect((await api.get(`/api/surveys/${id}/launch`).set(auth).expect(200)).body.data.payments.cards).toBe('unavailable');
   });
 
   it('with both keys: Stripe takes the card, and opening the page confirms it even without the webhook', async () => {
-    Object.assign(env, { NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_PUBLISHABLE_KEY: 'pk_test_fake' });
+    Object.assign(env, { NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_PUBLISHABLE_KEY: 'pk_test_fake', PAYMENT_PROVIDER: 'stripe' });
     const id = await readyStudy(auth);
     const started = (await payCard(auth, id).expect(201)).body.data;
     expect(started).toMatchObject({ method: 'card', status: 'pending', provider: 'stripe', publishableKey: 'pk_test_fake' });
@@ -139,14 +140,14 @@ describe('card payments in production mode', () => {
     // The researcher finishes on Stripe; no webhook arrives. Opening the status page asks Stripe and confirms it.
     intents.get(pid)!.paid = true;
     const v = (await api.get(`/api/surveys/${id}/launch`).set(auth).expect(200)).body.data;
-    expect(v.launchStage).toBe('checking');
+    expect(v.launchStage).toBe('ready');
     const f: any = await FundingModel.findOne({ providerRef: pid });
     expect(f).toMatchObject({ status: 'paid', cardLast4: '4242' });
     expect(lastMail('ada.alpha@ufl.edu', /^Receipt/)).toBeTruthy();
   });
 
   it('the signed webhook confirms a payment too, once, with the card’s last digits', async () => {
-    Object.assign(env, { NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_PUBLISHABLE_KEY: 'pk_test_fake' });
+    Object.assign(env, { NODE_ENV: 'production', STRIPE_SECRET_KEY: 'sk_test_fake', STRIPE_PUBLISHABLE_KEY: 'pk_test_fake', PAYMENT_PROVIDER: 'stripe' });
     const id = await readyStudy(auth);
     const pid = (await payCard(auth, id).expect(201)).body.data.clientSecret.split('_secret_')[0];
     intents.get(pid)!.paid = true;
@@ -155,7 +156,7 @@ describe('card payments in production mode', () => {
     await api.post('/api/billing/webhook').set('content-type', 'application/json').set('stripe-signature', ev.header).send(ev.raw).expect(200);
     await api.post('/api/billing/webhook').set('content-type', 'application/json').set('stripe-signature', ev.header).send(ev.raw).expect(200);
     expect(await FundingModel.findOne({ providerRef: pid })).toMatchObject({ status: 'paid', cardLast4: '4242' });
-    expect((await SurveyModel.findById(id))!.launchStage).toBe('checking');
+    expect((await SurveyModel.findById(id))!.launchStage).toBe('ready');
   });
 });
 
@@ -210,7 +211,7 @@ describe('deleting a draft', () => {
   beforeAll(async () => {
     ({ auth } = await researcher('draft1@ufl.edu'));
   });
-  afterEach(() => Object.assign(env, { STRIPE_SECRET_KEY: saved.sk, STRIPE_PUBLISHABLE_KEY: saved.pk, NODE_ENV: saved.node }));
+  afterEach(() => Object.assign(env, { STRIPE_SECRET_KEY: saved.sk, STRIPE_PUBLISHABLE_KEY: saved.pk, NODE_ENV: saved.node, PAYMENT_PROVIDER: saved.provider }));
 
   it('deletes an unpaid draft, and only for its owner', async () => {
     const id = await readyStudy(auth);

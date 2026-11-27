@@ -4,7 +4,6 @@ import { validate } from '../../middlewares/validate';
 import { authLimiter } from '../../middlewares/rateLimiter.middleware';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { apiSuccessResponse } from '../../utils/apiResponse';
-import { sendCode, checkCode } from '../verification/verification.service';
 import * as settings from './settings.service';
 import * as data from './data.service';
 import * as help from './help.service';
@@ -19,8 +18,6 @@ const password = z.string().min(8, 'Use at least 8 characters.').max(200);
 const emailSchema = z.object({ email: z.string().trim().email('Enter a valid email.').max(200), password: z.string().max(200).optional() });
 const passwordSchema = z.object({ current: z.string().max(200).optional(), next: password });
 const prefsSchema = z.object({ studies: z.boolean(), messages: z.boolean(), news: z.boolean() }).partial();
-const phoneSchema = z.object({ phone: z.string().trim().min(6, 'Enter your phone number.').max(24), channel: z.enum(['whatsapp', 'sms']).default('whatsapp') });
-const codeSchema = z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code.') });
 const closeSchema = z.object({ password: z.string().max(200).optional(), giveUp: z.boolean().optional() });
 const contactSchema = z.object({
   topic: z.enum(HELP_TOPICS),
@@ -34,11 +31,6 @@ router.get('/settings', ok((r) => settings.settings(id(r))));
 router.post('/settings/email', authLimiter, validate(emailSchema), ok((r) => settings.requestEmailChange(id(r), r.body), 'Check your new inbox for a link.'));
 router.delete('/settings/email', ok((r) => settings.cancelEmailChange(id(r)), 'Cancelled.'));
 router.post('/settings/password', authLimiter, validate(passwordSchema), ok((r) => settings.changePassword(id(r), r.body, r.user!.sid), 'Password changed. Your other devices are signed out.'));
-router.post('/settings/phone/send', authLimiter, validate(phoneSchema), ok(async (r) => sendCode(id(r), r.body.phone, r.body.channel, { change: true }), 'We sent a code to the new number.'));
-router.post('/settings/phone/verify', authLimiter, validate(codeSchema), ok(async (r) => {
-  await checkCode(id(r), r.body.code);
-  return settings.settings(id(r));
-}, 'Number changed.'));
 router.put('/settings/email-prefs', validate(prefsSchema), ok((r) => settings.setEmailPrefs(id(r), r.body), 'Saved.'));
 router.post('/settings/sign-out-others', ok((r) => settings.signOutOthers(id(r), r.user!.sid), 'Signed out everywhere else.'));
 

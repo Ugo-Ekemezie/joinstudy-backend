@@ -1,3 +1,4 @@
+import { assertAiEvaluationAllowed, AI_METHOD } from './ai-access';
 import { assertCanTakeStudies } from '../verification/gate';
 import { isValidObjectId, Types } from 'mongoose';
 import AppError from '../../error-helpers/appError';
@@ -86,6 +87,7 @@ export class SurveyService {
    * Drafts go into the researcher's "My studies" project, made on first use. Estimate figures, if given, prefill the draft.
    */
   async start(userId: string, input: { method: string; surveyName?: string; projectId?: string; estimate?: { participants: number; minutes: number; ratePerHour: number } }, createdBy?: string) {
+    if (input.method === AI_METHOD) await assertAiEvaluationAllowed(userId); // managed service: see ai-access.ts
     const chosen = input.projectId ? await ProjectModel.findOne({ _id: input.projectId, userId }) : null;
     if (input.projectId && !chosen) throw new AppError('Project not found.', 404);
     const project =
@@ -133,6 +135,7 @@ export class SurveyService {
     const survey = await this.getOwned(userId, id);
     if (survey.status !== 'draft') throw new AppError('Live studies can’t be edited. Close it and create a new version instead.', 409);
     if (body.projectId) delete body.projectId; // moving studies between projects isn't supported
+    if (body.surveyType === 'aiTaskBuilder' && survey.surveyType !== 'aiTaskBuilder') await assertAiEvaluationAllowed(userId);
     survey.set(body);
     if (survey.minimumAge != null && survey.maximumAge != null && survey.minimumAge > survey.maximumAge) {
       throw new AppError('Minimum age must be lower than maximum age.', 400);

@@ -37,6 +37,11 @@ const transactionSchema = new Schema(
       reference: String,
       provider: String,
       providerRef: String,
+      // Weekly payouts: the payout run this cash-out goes out in, and the provider's batch once it's sent.
+      queuedFor: Date,
+      batchId: String,
+      submittingAt: Date, // set just before the batch is sent; see runWeeklyPayouts
+      submittedAt: Date,
       sentAt: Date,
       failedAt: Date,
       failReason: String,

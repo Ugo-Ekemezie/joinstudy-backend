@@ -26,6 +26,8 @@ const researcherSchema = new Schema(
     },
     // Refer a friend: the dashboard card was hidden with "Not now".
     referralCardHiddenAt: Date,
+    // AI evaluation is a managed service: joinStudy switches it on for pilot clients and its own team.
+    aiEvaluation: { enabled: { type: Boolean, default: false }, grantedAt: Date },
     // Stage 2.2: proof the researcher works where they say. Gives the badge and the academic fee.
     institutionVerification: {
       status: { type: String, enum: ['none', 'pending', 'verified', 'rejected'], default: 'none' },

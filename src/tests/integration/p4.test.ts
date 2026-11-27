@@ -6,7 +6,7 @@ import { outbox } from '../../utils/mailer';
 import { signAccessToken } from '../../utils/jwt';
 import { ParticipantModel } from '../../modules/user/models/participant.model';
 import { SurveyActionModel, SurveyModel } from '../../modules/survey/survey.model';
-import { approve } from '../../modules/billing/launch.service';
+import { goLive } from '../../modules/billing/launch.service';
 import { expireHolds } from '../../modules/survey/holds';
 
 /** Participant Stage 4: places are held, finishing needs the link or its code, leaving frees the place. */
@@ -50,7 +50,7 @@ async function liveStudy(title: string, pay: Record<string, unknown>, minutes = 
   for (const step of ['basics', 'audience', 'setup', 'pay']) await api.put(`/api/surveys/${id}/plan/${step}`).set(ada).send({ data: plan[step], final: true }).expect(200);
   const r = await api.post(`/api/surveys/${id}/launch/pay`).set(ada).send({ method: 'card', agree: true, receipt: { name: 'Jane Okafor', email: `fund${++fund}@umich.edu`, country: 'United States' } }).expect(201);
   await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(ada).expect(200);
-  await approve(id);
+  await goLive(id);
   return id as string;
 }
 const codeOf = async (id: string) => String((await SurveyModel.findById(id))!.get('returnCode'));

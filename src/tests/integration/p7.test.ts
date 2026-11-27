@@ -7,10 +7,9 @@ import { hashPassword } from '../../utils/hash';
 import { signAccessToken, signRefreshToken } from '../../utils/jwt';
 import { ParticipantModel } from '../../modules/user/models/participant.model';
 import { SurveyActionModel, SurveyModel } from '../../modules/survey/survey.model';
-import { approve } from '../../modules/billing/launch.service';
+import { goLive } from '../../modules/billing/launch.service';
 import { TransactionModel } from '../../modules/wallet/transaction.model';
 import { MessageModel } from '../../modules/run/message.model';
-import { lastTestCode } from '../../modules/verification/providers';
 import { releaseStudy } from '../../modules/account/help.service';
 import { ClosedIdentityModel, SupportCaseModel } from '../../modules/account/models';
 import { wantsMessageEmails } from '../../modules/account/settings.service';
@@ -30,10 +29,11 @@ async function participant(extra: Record<string, unknown> = {}): Promise<Auth> {
   const p = await ParticipantModel.create({ email, firstName: 'Amaka', lastName: 'Eze', password: await hashPassword(PASSWORD), isVerified: true, country: 'Nigeria', receivesUpdates: true, ...extra });
   return { Authorization: bearer(String(p._id)), id: String(p._id), email };
 }
-async function withPhone(p: Auth, phone: string) {
+/** Verified on the test stand-in for Didit, with this NIN. */
+async function withNin(p: Auth, nin: string) {
   await api.post(`${ME}/verification/consent`).set(H(p)).expect(200);
-  await api.post(`${ME}/verification/phone/send`).set(H(p)).send({ phone, channel: 'whatsapp' }).expect(200);
-  await api.post(`${ME}/verification/phone/verify`).set(H(p)).send({ code: lastTestCode(`+234${phone.slice(1)}`) }).expect(200);
+  await api.post(`${ME}/verification/start`).set(H(p)).expect(200);
+  await api.post(`${ME}/verification/test-finish`).set(H(p)).send({ outcome: 'Approved', number: nin }).expect(200);
 }
 
 let ada: { Authorization: string };
@@ -59,7 +59,7 @@ async function liveStudy(title: string) {
   for (const step of ['basics', 'audience', 'setup', 'pay']) await api.put(`/api/surveys/${id}/plan/${step}`).set(ada).send({ data: plan[step], final: true }).expect(200);
   const r = await api.post(`/api/surveys/${id}/launch/pay`).set(ada).send({ method: 'card', agree: true, receipt: { name: 'Jane Okafor', email: `fund${++fund}@umich.edu`, country: 'United States' } }).expect(201);
   await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(ada).expect(200);
-  await approve(id);
+  await goLive(id);
   return id as string;
 }
 
@@ -78,7 +78,8 @@ describe('7.1 settings', () => {
   it('shows the account, and locks the name once verified', async () => {
     const p = await participant();
     const r = await api.get(`${ME}/settings`).set(H(p)).expect(200);
-    expect(r.body.data).toMatchObject({ email: p.email, name: 'Amaka Eze', nameLocked: false, hasPassword: true, phone: null, emailPrefs: { studies: true, messages: true, news: false } });
+    expect(r.body.data).not.toHaveProperty('phone');
+    expect(r.body.data).toMatchObject({ email: p.email, name: 'Amaka Eze', nameLocked: false, hasPassword: true, emailPrefs: { studies: true, messages: true, news: false } });
     await ParticipantModel.updateOne({ _id: p.id }, { $set: { 'verification.status': 'verified' } });
     expect((await api.get(`${ME}/settings`).set(H(p)).expect(200)).body.data.nameLocked).toBe(true);
   });
@@ -131,22 +132,6 @@ describe('7.1 settings', () => {
     await api.get(`${ME}/home`).set({ Authorization: `Bearer ${fresh.body.data.accessToken}` }).expect(200);
   });
 
-  it('changes the WhatsApp number with a code; one number per account still applies', async () => {
-    const p = await participant();
-    const other = await participant();
-    expect((await api.post(`${ME}/settings/phone/send`).set(H(p)).send({ phone: '08031110001' }).expect(409)).body.code).toBe('no_phone');
-    await withPhone(p, '08031110001');
-    await withPhone(other, '08031110002');
-    expect((await api.post(`${ME}/settings/phone/send`).set(H(p)).send({ phone: '08031110001' }).expect(400)).body.code).toBe('same_phone');
-    expect((await api.post(`${ME}/settings/phone/send`).set(H(p)).send({ phone: '08031110002' }).expect(409)).body.code).toBe('phone_taken');
-    await ParticipantModel.updateOne({ _id: p.id }, { $unset: { 'verification.sends': 1 } }); // skip the 30-second wait between codes
-    await api.post(`${ME}/settings/phone/send`).set(H(p)).send({ phone: '08031110003', channel: 'whatsapp' }).expect(200);
-    await api.post(`${ME}/settings/phone/verify`).set(H(p)).send({ code: lastTestCode('+2348031110003') === '000000' ? '111111' : '000000' }).expect(400);
-    const r = await api.post(`${ME}/settings/phone/verify`).set(H(p)).send({ code: lastTestCode('+2348031110003') }).expect(200);
-    expect(r.body.data.phone).toEqual({ last2: '03', channel: 'whatsapp' });
-    expect(lastMail(p.email, /WhatsApp number changed/)).toBeTruthy();
-  });
-
   it('email choices: studies, messages, news; message emails respect them', async () => {
     const p = await participant();
     const r = await api.put(`${ME}/settings/email-prefs`).set(H(p)).send({ studies: false, messages: false, news: true }).expect(200);
@@ -161,7 +146,7 @@ describe('7.1 settings', () => {
 describe('7.2 your data', () => {
   it('downloads everything as JSON, without secrets', async () => {
     const p = await participant();
-    await withPhone(p, '08032220001');
+    await withNin(p, '44444444401');
     await api.put(`${ME}/profile/where`).set(H(p)).send({ region: 'Lagos', birthMonth: 5, birthYear: 1994, gender: 'female' }).expect(200);
     await TransactionModel.create({ ownerId: p.id, ownerType: 'participant', kind: 'earning', status: 'available', amount: 4, currency: 'USD', ledgerKey: `${p.id}:x:earning` });
     const r = await api.get(`${ME}/data.json`).set(H(p)).expect(200);
@@ -169,16 +154,16 @@ describe('7.2 your data', () => {
     const d = JSON.parse(r.text);
     expect(d.account).toMatchObject({ firstName: 'Amaka', email: p.email, country: 'Nigeria' });
     expect(d.profile).toMatchObject({ region: 'Lagos', gender: 'female' });
-    expect(d.verification).toMatchObject({ phoneEndsWith: '01' });
+    expect(d.verification).toMatchObject({ method: 'nin', idNumberEndsWith: '01' });
     expect(d.money).toEqual([expect.objectContaining({ kind: 'earning', amount: 4 })]);
-    expect(r.text).not.toMatch(/password|phoneHash|accountHash|\$2b\$/);
+    expect(r.text).not.toMatch(/password|identityHash|accountHash|44444444401|\$2b\$/);
   });
 
   it('closing: blocked by a study in progress; then gives up money only when ticked; then deletes and keeps codes', async () => {
     const study = await liveStudy('Trips to work in Lagos');
     const s: any = await SurveyModel.findById(study);
     const p = await participant();
-    await withPhone(p, '08033330001');
+    await withNin(p, '55555555501');
     await api.put(`${ME}/payout-method`).set(H(p)).send({ method: 'bank', institution: 'GTBank', account: '0123456781' }).expect(200);
     const running = await SurveyActionModel.create({ surveyId: study, researcherId: s.userId, participantId: p.id, status: 'in-progress', heldUntil: new Date(Date.now() + 3600e3) });
     const c1 = await api.get(`${ME}/close`).set(H(p)).expect(200);
@@ -199,11 +184,11 @@ describe('7.2 your data', () => {
     await api.post(`${ME}/close`).set(H(p)).send({ password: PASSWORD, giveUp: true }).expect(200);
     await api.get(`${ME}/settings`).set(H(p)).expect(401);
     await api.post('/api/auth/login').send({ email: p.email, password: PASSWORD }).expect(401);
-    const gone: any = await ParticipantModel.findById(p.id).select('+password +verification.phoneHash +payout.accountHash').lean();
+    const gone: any = await ParticipantModel.findById(p.id).select('+password +verification.identityHash +payout.accountHash').lean();
     expect(gone).toMatchObject({ firstName: 'Closed', lastName: 'account', email: `closed+${p.id}@joinstudy.invalid` });
     expect(gone.closedAt).toBeTruthy();
     for (const k of ['password', 'profile', 'payout', 'country']) expect(gone[k]).toBeUndefined();
-    expect(gone.verification?.phoneHash).toBeUndefined();
+    expect(gone.verification?.identityHash).toBeUndefined();
     expect(await MessageModel.countDocuments({ participantId: p.id })).toBe(0);
     // The work waiting for approval is given up; the researcher isn't charged.
     expect(await SurveyActionModel.findById(running._id).lean()).toMatchObject({ status: 'left', leftReason: 'account-closed' });
@@ -213,10 +198,10 @@ describe('7.2 your data', () => {
     expect(lastMail(p.email, /account is closed/)).toBeTruthy();
     expect(await ClosedIdentityModel.countDocuments()).toBe(2);
 
-    // The same phone and payout account can't come back as a "new person" for 12 months.
+    // The same NIN and payout account can't come back as a "new person" for 12 months.
     const again = await participant();
-    await api.post(`${ME}/verification/consent`).set(H(again)).expect(200);
-    expect((await api.post(`${ME}/verification/phone/send`).set(H(again)).send({ phone: '08033330001' }).expect(409)).body.code).toBe('phone_closed');
+    await withNin(again, '55555555501');
+    expect((await api.get(`${ME}/verification`).set(H(again)).expect(200)).body.data.status).toBe('review');
     expect((await api.put(`${ME}/payout-method`).set(H(again)).send({ method: 'bank', institution: 'GTBank', account: '0123456781' }).expect(409)).body.code).toBe('account_closed');
   });
 

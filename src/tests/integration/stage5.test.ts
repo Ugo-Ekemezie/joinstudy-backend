@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import crypto from 'crypto';
 import app from '../../app';
 import { connectDB } from '../../config/database';
+import { config, env } from '../../config/env';
 import { outbox } from '../../utils/mailer';
 import { signAccessToken } from '../../utils/jwt';
 import { ParticipantModel } from '../../modules/user/models/participant.model';
@@ -42,11 +43,16 @@ const RECEIPT = { name: 'Ada Obi', organization: 'University of Florida', email:
 const pay = (auth: Auth, id: string, body: object) => api.post(`/api/surveys/${id}/launch/pay`).set(auth).send({ method: 'card', agree: true, receipt: RECEIPT, ...body });
 
 beforeAll(async () => {
+  // Stage 5 covers joinStudy's own check before a study goes live (REVIEW_BEFORE_PUBLISH=true).
+  env.REVIEW_BEFORE_PUBLISH = true;
+  (config as any).reviewBeforePublish = true;
   await connectDB(process.env.MONGO_URI!.replace(/\/[^/]*$/, '/joinstudy_stage5_test'));
   await mongoose.connection.dropDatabase();
   await Promise.all(Object.values(mongoose.models).map((m) => m.syncIndexes()));
 });
 afterAll(async () => {
+  env.REVIEW_BEFORE_PUBLISH = false;
+  (config as any).reviewBeforePublish = false;
   await mongoose.connection.dropDatabase();
   await mongoose.disconnect();
 });
@@ -112,9 +118,11 @@ describe('paying by card, our check, live', () => {
     expect((await api.get(`/api/surveys/${id}/launch`).set(auth).expect(200)).body.data).toMatchObject({ launchStage: 'checking', paidIn: 14160, due: 0 });
   });
 
-  it('approved: live, and the money shows as held', async () => {
+  it('approved: then “Publish now” puts it live, and the money shows as held', async () => {
     await approve(id);
-    const s: any = await SurveyModel.findById(id);
+    expect((await SurveyModel.findById(id))!.toObject()).toMatchObject({ status: 'draft', launchStage: 'ready' });
+    await api.post(`/api/surveys/${id}/launch/publish`).set(auth).expect(200);
+    const s: any = (await SurveyModel.findById(id))!.toObject();
     expect(s).toMatchObject({ status: 'published', launchStage: 'none' });
     const home = (await api.get('/api/researchers/me/home').set(auth).expect(200)).body.data;
     expect(home.money).toMatchObject({ held: 14160, paid: 0 });

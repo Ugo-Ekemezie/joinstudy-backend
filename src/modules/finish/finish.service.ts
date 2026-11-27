@@ -65,7 +65,7 @@ async function blockers(s: any, now = new Date()) {
 }
 
 async function cardFundings(s: any) {
-  return (await FundingModel.find({ surveyId: s._id, status: 'paid', provider: { $in: ['stripe', 'test'] }, amount: { $gt: 0 } }).sort({ paidAt: -1 })) as any[];
+  return (await FundingModel.find({ surveyId: s._id, status: 'paid', provider: { $in: ['flutterwave', 'stripe', 'test'] }, amount: { $gt: 0 } }).sort({ paidAt: -1 })) as any[];
 }
 
 export async function finishView(userId: string, id: string, now = new Date()) {
@@ -147,7 +147,7 @@ export async function settle(s: any, now = new Date()) {
       const room = round(f.amount - (f.refunded || 0));
       const take = round(Math.min(room, unused - refunded));
       if (take <= 0) continue;
-      await refundCard(f.providerRef, take);
+      await refundCard(f.providerRef, take, f.providerTxId);
       f.refunded = round((f.refunded || 0) + take);
       await f.save();
       await TransactionModel.updateOne(

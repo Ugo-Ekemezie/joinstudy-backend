@@ -17,6 +17,7 @@
     "review-reports": "ts-node src/scripts/review-reports.ts",
     "strip-payout-numbers": "ts-node src/scripts/strip-payout-numbers.ts",
     "sync-payouts": "ts-node src/scripts/sync-payouts.ts",
+    "payout-unstick": "ts-node src/scripts/payout-unstick.ts",
     "cancel-old-withdrawals": "ts-node src/scripts/cancel-old-withdrawals.ts",
     "trim-participant-profiles": "ts-node src/scripts/trim-participant-profiles.ts",
     "check-google": "ts-node src/scripts/check-google.ts",

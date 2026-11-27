@@ -23,3 +23,21 @@ export const PayoutQuoteModel = model('PayoutQuote', quoteSchema);
  */
 const lockSchema = new Schema({ _id: { type: Types.ObjectId, required: true }, at: { type: Date, required: true } });
 export const PayoutLockModel = model('PayoutLock', lockSchema);
+
+/**
+ * One weekly payout run (PAYOUT_DAY at PAYOUT_HOUR, UTC). Its _id is the scheduled time, so only one server can
+ * claim it. A failed run (provider down, balance too low) is tried again every 30 minutes, up to 12 times.
+ */
+const batchSchema = new Schema(
+  {
+    _id: { type: String, required: true }, // the run's time, ISO
+    status: { type: String, enum: ['running', 'sent', 'failed', 'empty'], required: true },
+    attempts: { type: Number, default: 1 },
+    triedAt: { type: Date, required: true },
+    count: Number,
+    batchIds: [String],
+    error: String,
+  },
+  { timestamps: true }
+);
+export const PayoutBatchModel = model('PayoutBatch', batchSchema);

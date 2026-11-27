@@ -5,11 +5,11 @@ import { autoApproveDue, sendReviewReminders } from './modules/review/review.ser
 import { closeAndSettleDue } from './modules/finish/finish.service';
 import { sendStudyAlerts } from './modules/studies/studies.service';
 import { expireHolds } from './modules/survey/holds';
-import { syncPayouts } from './modules/payouts/payouts.service';
+import { runWeeklyPayouts, syncPayouts } from './modules/payouts/payouts.service';
 import { sweepClosedIdentities } from './modules/account/models';
 import { sweepReferrals } from './modules/referrals/referral.service';
 import { admitWaiting } from './modules/referrals/waitlist.service';
-import { remindUnpublished } from './modules/billing/launch.service';
+import { remindUnpublished, syncRecentCardPayments } from './modules/billing/launch.service';
 
 const REMINDER_EVERY_MS = 5 * 60 * 1000;
 
@@ -30,8 +30,14 @@ async function bootstrap() {
         closeAndSettleDue().catch((error) => logger.error({ error }, 'Closing and settling failed'));
         // Participant Stage 4: free the places of people whose time ran out.
         expireHolds().catch((error) => logger.error({ error }, 'Expiring holds failed'));
-        // Participant Stage 6: how each cash-out is doing with the payout provider.
-        syncPayouts().catch((error) => logger.error({ error }, 'Payout sync failed'));
+        // Participant Stage 6: the weekly payout run (Fridays 20:00 UTC by default; does nothing the rest of the week),
+        // then how each cash-out is doing with Flutterwave.
+        runWeeklyPayouts()
+          .catch((error) => logger.error({ error }, 'Weekly payouts failed'))
+          .then(() => syncPayouts())
+          .catch((error) => logger.error({ error }, 'Payout sync failed'));
+        // Card payments whose webhook never came (and refunds of payments made on a replaced checkout).
+        syncRecentCardPayments().catch((error) => logger.error({ error }, 'Card payment sync failed'));
         // Paid but not published after 2 days: one reminder.
         remindUnpublished().catch((error) => logger.error({ error }, 'Publish reminders failed'));
       }, REMINDER_EVERY_MS).unref();

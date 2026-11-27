@@ -8,7 +8,7 @@ import { signAccessToken } from '../../utils/jwt';
 import { ParticipantModel } from '../../modules/user/models/participant.model';
 import { SurveyActionModel, SurveyModel } from '../../modules/survey/survey.model';
 import { missingByStep, profileMatches, quotaGroupOf } from '../../modules/survey/plan';
-import { approve } from '../../modules/billing/launch.service';
+import { goLive } from '../../modules/billing/launch.service';
 
 /** Stage 4: the study planner (basics, who you need, method setup, pay and timing), and what it changes for participants. */
 const api = request(app);
@@ -138,7 +138,7 @@ describe('planner', () => {
   it('launches the finished survey (paid, then approved by us; Stage 5)', async () => {
     const r = await api.post(`/api/surveys/${id}/launch/pay`).set(auth).send({ method: 'card', agree: true, receipt: { name: 'Ada Obi', email: 'ada@ufl.edu', country: 'United States' } }).expect(201);
     await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(auth).expect(200);
-    await approve(id);
+    await goLive(id);
     await put(auth, id, 'basics', { title: 'Changed' }).expect(409);
   });
 });

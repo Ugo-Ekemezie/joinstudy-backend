@@ -6,7 +6,7 @@ import { env } from '../../config/env';
 import { outbox } from '../../utils/mailer';
 import { signAccessToken } from '../../utils/jwt';
 import { ParticipantModel } from '../../modules/user/models/participant.model';
-import { approve } from '../../modules/billing/launch.service';
+import { goLive } from '../../modules/billing/launch.service';
 import { fitsStudy, profileMatches } from '../../modules/survey/plan';
 
 /** Participant Stage 2: the "About you" profile, locks after verification, LinkedIn, and the researcher's new filters. */
@@ -183,7 +183,7 @@ describe('matching with the new answers', () => {
     for (const step of ['basics', 'audience', 'setup', 'pay']) await api.put(`/api/surveys/${id}/plan/${step}`).set(ada).send({ data: plan[step], final: true }).expect(200);
     const r = await api.post(`/api/surveys/${id}/launch/pay`).set(ada).send({ method: 'card', agree: true, receipt: { name: 'Ada Obi', email: 'ada2.p2@ufl.edu', country: 'United States' } }).expect(201);
     await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(ada).expect(200);
-    await approve(id);
+    await goLive(id);
 
     const ama = await participant('Ghana', { 'verification.status': 'verified' });
     await api.put(`${P}/where`).set(ama).send({ ...WHERE, region: 'Greater Accra' }).expect(200);

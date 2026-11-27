@@ -111,6 +111,8 @@ export async function homeSummary(researcherId: string, selfId?: string) {
       firstMethod: me.get('firstMethod') || me.get('signupIntent.method') || '',
       verification: v.status || 'none',
       feeRate,
+      // AI evaluation is managed: only workspaces joinStudy switched on can plan one (otherwise "Request a pilot").
+      aiEvaluation: env.AI_EVALUATION_SELF_SERVE || !!me.get('aiEvaluation.enabled'),
     },
     counts: {
       total: studies.length,

@@ -245,7 +245,7 @@ export async function home(participantId: string) {
     alerts: { email: !!p.receivesUpdates },
     // Refer a friend: the queue (position, country) while waiting.
     waitlist: isWaiting(p) ? await (await import('../referrals/waitlist.service')).waitlistOf(p) : null,
-    money: { currency: money.currency, waiting: money.pending, ready: money.available, minPayout: money.minPayout },
+    money: { currency: money.currency, waiting: money.pending, ready: money.available, minPayout: money.minPayout, automatic: env.PAYOUT_MODE === 'auto' },
   };
 }
 
@@ -410,7 +410,7 @@ export function alertEmail(p: any, cards: ReturnType<typeof cardOf>[]) {
     .slice(0, 5)
     .map((c) => `<tr><td style="padding:10px 0;border-bottom:1px solid #ebe9f2"><b>${esc(c.title)}</b><br><span style="color:#646080;font-size:13px">${c.minutes} min · ${money(c.hourly, c.currency)}/hr</span></td><td style="padding:10px 0;border-bottom:1px solid #ebe9f2;text-align:right;font-weight:700">${money(c.pay, c.currency)}</td></tr>`)
     .join('');
-  const html = `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#120e22;max-width:520px"><p>Hi ${esc(p.firstName || '')},</p><p><b>${cards.length === 1 ? 'A new study fits you' : `${cards.length} new studies fit you`}</b></p><table style="width:100%;border-collapse:collapse">${rows}</table><p><a href="${link}" style="display:inline-block;background:#f0c93a;color:#251d00;padding:12px 20px;border-radius:999px;text-decoration:none;font-weight:600">${cards.length === 1 ? 'See the study' : 'See the studies'}</a></p><p style="color:#646080;font-size:13px">Places go to the first people who take part. We send at most one of these a day.</p><p style="color:#7f7a96;font-size:12px">You're getting this because you said yes to study emails. <a href="${stop}" style="color:#7f7a96">Stop these emails</a>.</p></div>`;
+  const html = `<div><p>Hi ${esc(p.firstName || '')},</p><p><b>${cards.length === 1 ? 'A new study fits you' : `${cards.length} new studies fit you`}</b></p><table style="width:100%;border-collapse:collapse">${rows}</table><p><a href="${link}" style="display:inline-block;background:#f0c93a;color:#251d00;padding:12px 20px;border-radius:999px;text-decoration:none;font-weight:600">${cards.length === 1 ? 'See the study' : 'See the studies'}</a></p><p style="color:#646080;font-size:13px">Places go to the first people who take part. We send at most one of these a day.</p><p style="color:#7f7a96;font-size:12px">You're getting this because you said yes to study emails. <a href="${stop}" style="color:#7f7a96">Stop these emails</a>.</p></div>`;
   return { to: p.email, subject, text, html };
 }
 

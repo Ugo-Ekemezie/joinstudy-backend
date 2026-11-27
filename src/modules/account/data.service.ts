@@ -63,10 +63,10 @@ export async function exportData(id: string) {
     profile: p.profile ? (({ parts, ...rest }: any) => rest)(p.profile.toObject ? p.profile.toObject() : p.profile) : null,
     verification: {
       status: v.status || 'none',
-      phoneEndsWith: v.phoneLast2 || null,
-      phoneConfirmedAt: v.phoneVerifiedAt || null,
+      method: v.method || null,
+      idNumberEndsWith: v.idLast2 || null,
       verifiedAt: v.verifiedAt || null,
-      note: 'Your selfie and full phone number are held by our verification partners, not by joinStudy.',
+      note: 'Your ID, NIN record and selfie are held by our verification partner (Didit), not by joinStudy.',
     },
     linkedin: p.linkedin?.connectedAt ? { connectedAt: p.linkedin.connectedAt, nameMatches: p.linkedin.nameMatches ?? null } : null,
     payoutMethod: p.payout?.method ? { method: p.payout.method, institution: p.payout.institution || null, endsWith: p.payout.last4, accountName: p.payout.accountName, savedAt: p.payout.savedAt } : null,
@@ -122,16 +122,17 @@ export async function closeCheck(id: string, now = new Date()) {
     waiting: s.pending,
     canCashOut: s.available >= config.minPayoutAmount,
     minPayout: config.minPayoutAmount,
+    automatic: env.PAYOUT_MODE === 'auto',
   };
 }
 
 /**
  * Closes the account. Deletes their name, email, profile, messages and hidden studies; ends work waiting for
  * approval (given up, and the researcher isn't charged); keeps payment records without their name, and one-way
- * codes of their phone and payout account for 12 months.
+ * codes of their ID number and payout account for 12 months.
  */
 export async function closeAccount(id: string, input: { password?: string; giveUp?: boolean }, now = new Date()) {
-  const p = await load(id, '+password +verification.phoneHash +payout.accountHash');
+  const p = await load(id, '+password +verification.identityHash +payout.accountHash');
   if (p.password && !(input.password && (await comparePassword(input.password, p.password)))) throw new AppError('Your password isn’t right.', 400, 'wrong_password');
   // The payout lock stops a cash-out starting while we close.
   await takeLock(id, now);
@@ -154,7 +155,7 @@ export async function closeAccount(id: string, input: { password?: string; giveU
     }
     // One-way codes, kept 12 months, so the same person can't come back as someone new.
     const codes = [
-      p.verification?.phoneHash && { kind: 'phone', hash: identityHash('phone', p.verification.phoneHash) },
+      p.verification?.identityHash && { kind: 'identity', hash: identityHash('identity', p.verification.identityHash) },
       p.payout?.accountHash && { kind: 'payout', hash: identityHash('payout', p.payout.accountHash) },
     ].filter(Boolean) as { kind: string; hash: string }[];
     if (codes.length) await ClosedIdentityModel.insertMany(codes.map((x) => ({ ...x, closedAt: now, expiresAt: new Date(now.getTime() + KEEP_CODES_MS) })));
@@ -175,8 +176,11 @@ export async function closeAccount(id: string, input: { password?: string; giveU
         $unset: {
           password: 1, googleId: 1, image: 1, profile: 1, linkedin: 1, linkedinState: 1, payout: 1, payoutDetails: 1, payoutHoldUntil: 1,
           pendingEmail: 1, emailChangeToken: 1, emailChangeExpires: 1, emailPrefs: 1, country: 1, lastLoginAt: 1,
+          'verification.identityHash': 1, 'verification.idLast2': 1, 'verification.sessionId': 1, 'verification.issuingState': 1,
+          'verification.reviewNote': 1,
+          // Older records from the phone-code and selfie steps.
           'verification.phoneHash': 1, 'verification.phoneLast2': 1, 'verification.pending': 1, 'verification.sends': 1,
-          'verification.selfieRef': 1, 'verification.selfieSession': 1, 'verification.reviewNote': 1, 'verification.channel': 1,
+          'verification.selfieRef': 1, 'verification.selfieSession': 1, 'verification.channel': 1,
         },
       },
       { strict: false }

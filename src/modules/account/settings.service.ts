@@ -7,7 +7,7 @@ import { issueTokens } from '../../utils/jwt';
 import { ParticipantModel } from '../user/models/participant.model';
 import { ClosedIdentityModel } from './models';
 
-/** Participant Stage 7, canvas 7.1: Settings (email, password, WhatsApp number, emails, sign out everywhere else). */
+/** Participant Stage 7, canvas 7.1: Settings (email, password, emails, sign out everywhere else). */
 
 const site = (path: string) => `${env.FRONTEND_URL.replace(/\/$/, '')}${path}`;
 const HELLO = 'hello@joinstudy.io';
@@ -22,11 +22,11 @@ async function checkPassword(p: any, password?: string) {
   if (p.password && !(password && (await comparePassword(password, p.password)))) throw new AppError('Your password isn’t right.', 400, 'wrong_password');
 }
 
-/** A one-way code for a closed account's phone, face check or payout account (see ClosedIdentity). */
+/** A one-way code for a closed account's ID number or payout account (see ClosedIdentity). */
 export const identityHash = (kind: string, value: string) => crypto.createHmac('sha256', config.phoneHashSecret).update(`closed|${kind}|${value}`).digest('hex');
 
-/** True when this phone (or payout account) belonged to an account closed in the last 12 months. */
-export async function closedRecently(kind: 'phone' | 'payout' | 'selfie', rawHash: string) {
+/** True when this ID number (or payout account) belonged to an account closed in the last 12 months. */
+export async function closedRecently(kind: 'identity' | 'payout', rawHash: string) {
   return Boolean(await ClosedIdentityModel.exists({ kind, hash: identityHash(kind, rawHash), expiresAt: { $gt: new Date() } }));
 }
 
@@ -41,9 +41,8 @@ export async function settings(id: string) {
     passwordChangedAt: p.passwordChangedAt || null,
     signupPlatform: p.signupPlatform,
     name: `${p.firstName || ''} ${p.lastName || ''}`.trim(),
-    // After verification the name is checked against the selfie and the payout account, so it's fixed.
+    // After verification the name is checked against the ID and the payout account, so it's fixed.
     nameLocked: verified || Boolean(p.payout?.method),
-    phone: v.phoneVerifiedAt ? { last2: v.phoneLast2, channel: v.channel || 'whatsapp' } : null,
     country: p.country || p.profile?.countryOfResidence || null,
     emailPrefs: {
       studies: Boolean(p.receivesUpdates),

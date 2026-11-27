@@ -6,9 +6,8 @@ import { env } from '../../config/env';
 import { outbox } from '../../utils/mailer';
 import { ParticipantModel } from '../../modules/user/models/participant.model';
 import { LeadModel } from '../../modules/leads/lead.model';
-import { approve } from '../../modules/billing/launch.service';
-import { lastTestCode } from '../../modules/verification/providers';
-import { decideReview, normalisePhone } from '../../modules/verification/verification.service';
+import { goLive } from '../../modules/billing/launch.service';
+import { decideReview } from '../../modules/verification/verification.service';
 import { newParticipantExtras } from '../../modules/user/services/account.service';
 
 /** Participant Stage 1: join, sign up free, confirm email, then verify once before the first study. */
@@ -29,12 +28,14 @@ async function completeProfile(p: Auth) {
   await api.post('/api/participants/auth/complete-profile').set(p).send({ countryOfResidence: 'Nigeria', dob_day: '2', dob_month: '5', dob_year: '1994', gender: 'Female' }).expect(200);
 }
 const V = '/api/participants/me/verification';
-async function verifyFully(p: Auth, phone: string) {
+/** The test identity provider stands in for Didit: start, then say what Didit "returned". */
+async function didit(p: Auth, outcome: 'Approved' | 'Declined' | 'In Review', nin?: string) {
+  await api.post(`${V}/start`).set(p).expect(200);
+  return api.post(`${V}/test-finish`).set(p).send({ outcome, number: nin }).expect(200);
+}
+async function verifyFully(p: Auth, nin: string) {
   await api.post(`${V}/consent`).set(p).expect(200);
-  await api.post(`${V}/phone/send`).set(p).send({ phone, channel: 'whatsapp' }).expect(200);
-  await api.post(`${V}/phone/verify`).set(p).send({ code: lastTestCode(normalisePhone(phone, 'Nigeria')) }).expect(200);
-  const s = await api.post(`${V}/selfie/start`).set(p).expect(200);
-  return api.post(`${V}/selfie/complete`).set(p).send({ session: s.body.data.session, testOutcome: 'verified' }).expect(200);
+  return didit(p, 'Approved', nin);
 }
 
 async function researcher(email: string): Promise<Auth> {
@@ -57,7 +58,7 @@ async function liveSurvey(auth: Auth, title: string, perPerson: number) {
   for (const step of ['basics', 'audience', 'setup', 'pay']) await api.put(`/api/surveys/${id}/plan/${step}`).set(auth).send({ data: plan[step], final: true }).expect(200);
   const r = await api.post(`/api/surveys/${id}/launch/pay`).set(auth).send({ method: 'card', agree: true, receipt: { name: 'Ada Obi', email: 'ada.p1@ufl.edu', country: 'United States' } }).expect(201);
   await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(auth).expect(200);
-  await approve(id);
+  await goLive(id);
   return id;
 }
 
@@ -151,7 +152,7 @@ describe('1.7–1.9 verified once, before the first study', () => {
     expect(before.body.data.qualifying.count).toBe(0); // no profile yet
     await completeProfile(p);
     const after = await api.get(V).set(p).expect(200);
-    expect(after.body.data).toMatchObject({ required: true, status: 'none', callingCode: '234' });
+    expect(after.body.data).toMatchObject({ required: true, status: 'none', method: 'nin' });
     expect(after.body.data.qualifying).toMatchObject({ count: 2, minPay: 1000, maxPay: 1500 });
   });
 
@@ -162,50 +163,36 @@ describe('1.7–1.9 verified once, before the first study', () => {
     expect(r.body.message).toMatch(/Get verified once/);
   });
 
-  it('WhatsApp code: consent first, one number per account, wrong codes counted', async () => {
+  it('NIN on Didit: consent first; Nigerians are asked for their NIN; only a hash and the last two digits are kept', async () => {
     const p = await signUpAndConfirm('dayo@example.com');
-    await api.post(`${V}/phone/send`).set(p).send({ phone: '0803 555 0142' }).expect(409); // consent first
+    await completeProfile(p);
+    await api.post(`${V}/start`).set(p).expect(409); // consent first
     await api.post(`${V}/consent`).set(p).expect(200);
-    await api.post(`${V}/phone/send`).set(p).send({ phone: '+233 24 555 0142' }).expect(400); // not a Nigerian number
-    const sent = await api.post(`${V}/phone/send`).set(p).send({ phone: '0803 555 0142', channel: 'whatsapp' }).expect(200);
-    expect(sent.body.data.sentTo).toMatch(/42$/);
-    await api.post(`${V}/phone/send`).set(p).send({ phone: '0803 555 0142', channel: 'sms' }).expect(429); // 30-second gap
-    await api.post(`${V}/phone/verify`).set(p).send({ code: '000000' }).expect(400);
-    await api.post(`${V}/phone/verify`).set(p).send({ code: lastTestCode('+2348035550142') }).expect(200);
-
-    const stored: any = await ParticipantModel.findOne({ email: 'dayo@example.com' }).select('+verification.phoneHash');
-    expect(stored.verification.phoneLast2).toBe('42');
-    expect(stored.verification.phoneHash).toMatch(/^[0-9a-f]{64}$/);
-    expect(JSON.stringify(stored.toObject())).not.toContain('8035550142'); // the number itself is never stored
+    expect((await api.get(V).set(p)).body.data.method).toBe('nin');
+    const r = await didit(p, 'Approved', '12345678942');
+    expect(r.body.data).toMatchObject({ status: 'verified', idLast2: '42' });
+    const stored: any = await ParticipantModel.findOne({ email: 'dayo@example.com' }).select('+verification.identityHash');
+    expect(stored.verification.identityHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(stored.toObject())).not.toContain('12345678942'); // the NIN itself is never stored
     const me = await api.get('/api/participants/me').set(p).expect(200);
-    expect(JSON.stringify(me.body.data)).not.toMatch(/phoneHash|pending/);
-
-    const other = await signUpAndConfirm('dayo2@example.com');
-    await api.post(`${V}/consent`).set(other).expect(200);
-    const taken = await api.post(`${V}/phone/send`).set(other).send({ phone: '+234 803 555 0142' }).expect(409);
-    expect(taken.body.message).toMatch(/already on another joinStudy account/);
+    expect(JSON.stringify(me.body.data)).not.toMatch(/identityHash|sessionId/);
   });
 
-  it('selfie: verified once, then studies open, and it is never asked again', async () => {
+  it('verified once, then studies open, and it is never asked again', async () => {
     const p = await signUpAndConfirm('efe@example.com');
     await completeProfile(p);
-    await api.post(`${V}/selfie/start`).set(p).expect(409); // phone first
-    const r = await verifyFully(p, '0803 555 0199');
+    const r = await verifyFully(p, '22222222299');
     expect(r.body.data.status).toBe('verified');
     await api.get(`/api/surveys/check-eligibility/${s1}`).set(p).expect(200);
-    await api.post(`${V}/selfie/start`).set(p).expect(409); // already done, for good
+    await api.post(`${V}/start`).set(p).expect(409); // already done, for good
     await api.get(`/api/surveys/check-eligibility/${s2}`).set(p).expect(200); // a second study needs nothing more
   });
 
-  it('three failed selfies go to a person; their decision is emailed', async () => {
+  it('three declined checks go to a person; their decision is emailed', async () => {
     const p = await signUpAndConfirm('funmi@example.com');
+    await completeProfile(p);
     await api.post(`${V}/consent`).set(p).expect(200);
-    await api.post(`${V}/phone/send`).set(p).send({ phone: '0803 555 0177' }).expect(200);
-    await api.post(`${V}/phone/verify`).set(p).send({ code: lastTestCode('+2348035550177') }).expect(200);
-    for (let i = 0; i < 3; i++) {
-      const s = await api.post(`${V}/selfie/start`).set(p).expect(200);
-      await api.post(`${V}/selfie/complete`).set(p).send({ session: s.body.data.session, testOutcome: 'retry' }).expect(200);
-    }
+    for (let i = 0; i < 3; i++) await didit(p, 'Declined');
     const st = await api.get(V).set(p).expect(200);
     expect(st.body.data.status).toBe('review');
     expect(lastMail(env.REVIEW_INBOX || env.LEADS_INBOX, /verification to review/)).toBeTruthy();
@@ -214,25 +201,26 @@ describe('1.7–1.9 verified once, before the first study', () => {
     expect(lastMail('funmi@example.com', /verified/i)).toBeTruthy();
   });
 
-  it('a face already on another account: this account can’t take studies', async () => {
-    const p = await signUpAndConfirm('gbenga@example.com');
+  it('a NIN already on another account: this account can’t take studies', async () => {
+    const first = await signUpAndConfirm('gbenga@example.com');
+    await completeProfile(first);
+    await verifyFully(first, '33333333301');
+    const p = await signUpAndConfirm('gbenga2@example.com');
     await completeProfile(p);
-    await api.post(`${V}/consent`).set(p).expect(200);
-    await api.post(`${V}/phone/send`).set(p).send({ phone: '0803 555 0166' }).expect(200);
-    await api.post(`${V}/phone/verify`).set(p).send({ code: lastTestCode('+2348035550166') }).expect(200);
-    const s = await api.post(`${V}/selfie/start`).set(p).expect(200);
-    const r = await api.post(`${V}/selfie/complete`).set(p).send({ session: s.body.data.session, testOutcome: 'duplicate' }).expect(200);
+    const r = await verifyFully(p, '33333333301');
     expect(r.body.data.status).toBe('duplicate');
     const block = await api.get(`/api/surveys/check-eligibility/${s1}`).set(p).expect(403);
-    expect(block.body.message).toMatch(/matches another joinStudy account/);
+    expect(block.body.message).toMatch(/already on another joinStudy account/);
   });
 
-  it('a stale selfie session can’t be replayed', async () => {
+  it('Didit still reviewing: the person waits; nothing is replayed from the browser', async () => {
     const p = await signUpAndConfirm('hauwa@example.com');
+    await completeProfile(p);
     await api.post(`${V}/consent`).set(p).expect(200);
-    await api.post(`${V}/phone/send`).set(p).send({ phone: '0803 555 0155' }).expect(200);
-    await api.post(`${V}/phone/verify`).set(p).send({ code: lastTestCode('+2348035550155') }).expect(200);
-    await api.post(`${V}/selfie/complete`).set(p).send({ session: 'made-up-session-id', testOutcome: 'verified' }).expect(409);
+    const r = await didit(p, 'In Review');
+    expect(r.body.data.status).toBe('checking');
+    await api.post(`${V}/start`).set(p).expect(409);
+    await api.post('/api/verification/didit/webhook').set('Content-Type', 'application/json').send(JSON.stringify({ session_id: 'x', status: 'Approved', vendor_data: p.id })).expect(401); // unsigned
   });
 
   it('with verification switched off, studies stay open as before', async () => {

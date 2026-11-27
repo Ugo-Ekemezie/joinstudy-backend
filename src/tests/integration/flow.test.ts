@@ -1,4 +1,6 @@
 import request from 'supertest';
+import { nextPayoutAt, runWeeklyPayouts, syncPayouts } from '../../modules/payouts/payouts.service';
+import { PayoutBatchModel } from '../../modules/payouts/quote.model';
 import mongoose from 'mongoose';
 import app from '../../app';
 import { connectDB } from '../../config/database';
@@ -232,17 +234,17 @@ describe('studies end to end', () => {
     expect(res.body.message).toMatch(/full/);
   });
 
-  it('pays out the available balance', async () => {
-    // Participant Stage 6: a checked payout method, then a quote, then the cash-out.
-    await api.post('/api/participants/me/payouts/quote').set(P_AUTH()).send({}).expect(400);
+  it('pays out the available balance automatically on payout day', async () => {
+    // Participant Stage 6: a checked payout method; then the weekly run pays the whole balance (no button).
     await api.put('/api/participants/me/payout-method').set(P_AUTH()).send({ method: 'bank', institution: 'GTBank', account: '0123456789' }).expect(200);
-    await api.post('/api/participants/me/payouts/quote').set(P_AUTH()).send({ amount: 5000 }).expect(400);
-    const quote = await api.post('/api/participants/me/payouts/quote').set(P_AUTH()).send({}).expect(200);
-    const sent = await api.post('/api/participants/me/payouts').set(P_AUTH()).send({ quoteId: String(quote.body.data.quoteId) }).expect(201);
-    expect(sent.body.data.status).toBe('sending');
-    expect(sent.body.data.to.last4).toBe('6789');
+    await api.post('/api/participants/me/payouts/quote').set(P_AUTH()).send({}).expect(400);
+    await PayoutBatchModel.deleteMany({});
+    await runWeeklyPayouts(new Date(nextPayoutAt().getTime() + 60e3));
+    await syncPayouts();
     const e = await api.get('/api/participants/earnings').set(P_AUTH()).expect(200);
-    expect(e.body.data).toMatchObject({ available: 0, processing: 1500 });
+    expect(e.body.data).toMatchObject({ available: 0, processing: 0 });
+    const money = (await api.get('/api/participants/me/money').set(P_AUTH()).expect(200)).body.data;
+    expect(money.lines.find((l: any) => l.kind === 'payout')).toMatchObject({ status: 'sent', amount: 1500 });
   });
 
   it('refuses to delete a project with a live study', async () => {

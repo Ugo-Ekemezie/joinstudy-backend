@@ -1,5 +1,6 @@
 /**
- * Participant Stage 1: decide a selfie a person had to look at (canvas 1.9, "A person will take a look").
+ * Participant Stage 1: decide an identity check a person had to look at (canvas 1.9, "A person will take a look").
+ * Look at the session in the Didit console first.
  *   npm run review-participant -- approve amaka@example.com
  *   npm run review-participant -- reject amaka@example.com
  *   npm run review-participant -- duplicate amaka@example.com

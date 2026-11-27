@@ -3,14 +3,14 @@ import { Schema, model, Types } from 'mongoose';
 /**
  * Participant Stage 7.
  *
- * ClosedIdentity: when a participant closes their account we keep one-way codes (keyed hashes) of their phone,
- * and payout account for 12 months, so the same person can't come back as a "new" participant.
+ * ClosedIdentity: when a participant closes their account we keep one-way codes (keyed hashes) of their ID number
+ * (NIN or document) and payout account for 12 months, so the same person can't come back as a "new" participant.
  * They can't be turned back into the real details. Checks ignore expired ones, and the server deletes them hourly
  * (a sweep rather than a TTL index, so it also works on the FerretDB used in development).
  */
 const closedIdentitySchema = new Schema(
   {
-    kind: { type: String, enum: ['phone', 'selfie', 'payout'], required: true },
+    kind: { type: String, enum: ['identity', 'phone', 'selfie', 'payout'], required: true }, // phone, selfie: older records
     hash: { type: String, required: true },
     closedAt: { type: Date, required: true },
     expiresAt: { type: Date, required: true },

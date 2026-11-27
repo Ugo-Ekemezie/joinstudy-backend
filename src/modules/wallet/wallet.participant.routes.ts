@@ -21,7 +21,7 @@ router.get('/me/payout-method', ...participantOnly, ok((r) => payouts.payoutMeth
 router.put(
   '/me/payout-method',
   ...participantOnly,
-  validate(z.object({ method: z.enum(['bank', 'mobile-money', 'airtime', 'paypal']), institution: z.string().trim().max(80).optional(), account: z.string().trim().min(3, 'Enter the account.').max(120) })),
+  validate(z.object({ method: z.enum(['bank', 'mobile-money']), institution: z.string().trim().max(80).optional(), account: z.string().trim().min(3, 'Enter the account.').max(120) })),
   ok((r) => payouts.savePayoutMethod(r.user!.id, r.body), 'Saved. Cash-outs go here now.')
 );
 router.post('/me/payouts/quote', ...participantOnly, validate(z.object({ amount: z.coerce.number().positive().max(100000).optional() })), ok((r) => payouts.quote(r.user!.id, r.body)));

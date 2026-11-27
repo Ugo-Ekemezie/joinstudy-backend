@@ -7,7 +7,7 @@ import { outbox } from '../../utils/mailer';
 import { signAccessToken } from '../../utils/jwt';
 import { ParticipantModel } from '../../modules/user/models/participant.model';
 import { SurveyActionModel, SurveyModel } from '../../modules/survey/survey.model';
-import { approve } from '../../modules/billing/launch.service';
+import { goLive } from '../../modules/billing/launch.service';
 import { sendStudyAlerts } from '../../modules/studies/studies.service';
 
 /** Participant Stage 3: home, studies that fit, a page per study, "Not interested", and the new-study email. */
@@ -54,7 +54,7 @@ async function liveStudy(title: string, audience: Record<string, unknown>, pay =
   for (const step of ['basics', 'audience', 'setup', 'pay']) await api.put(`/api/surveys/${id}/plan/${step}`).set(ada).send({ data: plan[step], final: true }).expect(200);
   const r = await api.post(`/api/surveys/${id}/launch/pay`).set(ada).send({ method: 'card', agree: true, receipt: { name: 'Jane Okafor', email: `fund${++fundEmail}@umich.edu`, country: 'United States' } }).expect(201);
   await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(ada).expect(200);
-  await approve(id);
+  await goLive(id);
   return id as string;
 }
 
@@ -152,7 +152,7 @@ describe('3.2 a page per study', () => {
     await ParticipantModel.updateOne({ _id: p.id }, { $set: { 'verification.status': 'review' } });
     const review = await api.get(`${ME}/studies/${lagos}`).set(H(p)).expect(200);
     expect(review.body.data.state).toBe('blocked');
-    expect(review.body.data.verification.message).toMatch(/checking your selfie/);
+    expect(review.body.data.verification.message).toMatch(/checking your ID/);
   });
 
   it('a study that doesn\'t fit says why, kindly; drafts and bad ids are not found', async () => {

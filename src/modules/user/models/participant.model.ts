@@ -28,29 +28,28 @@ const profileSchema = new Schema(
 );
 
 /**
- * Participant Stage 1: one-time verification before the first study (canvas 1.7–1.9).
- * joinStudy keeps only results and references. The selfie and face data stay with the selfie
- * provider; the phone number is kept only as a keyed hash (to refuse it on a second account)
- * plus its last two digits for display.
+ * Participant Stage 1: one-time identity check on Didit before the first study (canvas 1.7–1.9).
+ * Nigerians use their NIN (checked against NIMC, with a liveness selfie); everyone else an ID document and a selfie.
+ * joinStudy keeps only the result, the Didit session id, a keyed hash of the ID number (to refuse it on a second
+ * account) and its last two digits. The ID, the NIN record and the selfie stay with Didit.
  */
 const verificationSchema = new Schema(
   {
+    // 'phone' is from the old phone-code step (kept so older records still load; treated as 'none').
     status: { type: String, enum: ['none', 'phone', 'checking', 'verified', 'review', 'duplicate', 'rejected'], default: 'none' },
     consentAt: Date,
-    phoneHash: { type: String, select: false },
-    phoneLast2: String,
-    phoneVerifiedAt: Date,
-    channel: { type: String, enum: ['whatsapp', 'sms'] },
-    // A code in flight: who sent it (provider reference) and for which number (hashed).
-    pending: {
-      type: new Schema({ ref: String, phoneHash: String, phoneLast2: String, channel: String, sentAt: Date, attempts: { type: Number, default: 0 } }, { _id: false }),
-      select: false,
-    },
-    sends: { type: [Date], select: false, default: undefined },
-    selfieProvider: String,
-    selfieSession: { type: String, select: false },
-    selfieRef: String,
-    selfieAttempts: { type: Number, default: 0 },
+    provider: String, // didit | test
+    method: { type: String, enum: ['nin', 'document'] },
+    sessionId: { type: String, select: false },
+    attempts: { type: Number, default: 0 },
+    identityHash: { type: String, select: false },
+    idLast2: String,
+    issuingState: String,
+    lastDeclineAt: Date,
+    // Nigeria: the typed NIN looked off (a partial name match, a different birth date, earlier NINs that weren't
+    // found), so a Didit selfie matched to the NIMC photo is needed too. Why, for our records.
+    selfieNeeded: Boolean,
+    selfieReason: String,
     verifiedAt: Date,
     reviewNote: String,
   },
@@ -89,13 +88,16 @@ const participantSchema = new Schema(
     // Participant Stage 6 (canvas 6.2): where cash-outs go. The provider holds the account; we keep its reference,
     // the last digits, the name it reported, and a one-way hash so one account can't be used on two joinStudy accounts.
     payout: {
+      // airtime and paypal: no longer offered (kept so older records still load).
       method: { type: String, enum: ['bank', 'mobile-money', 'airtime', 'paypal'] },
       institution: String,
+      institutionCode: String, // the bank or network code Flutterwave uses
       last4: String,
       accountName: String,
-      providerRef: String,
+      providerRef: String, // the account, encrypted (payouts/provider.ts sealAccount); never sent to the browser
       accountHash: String,
       country: String,
+      nameChecked: Boolean, // false where the provider can't look up the account holder (Kenya)
       savedAt: Date,
     },
     // Changing the payout method pauses cash-outs until this time (stops account takeovers).
@@ -126,7 +128,8 @@ const participantSchema = new Schema(
 );
 
 participantSchema.index({ country: 1, 'access.status': 1 });
-participantSchema.index({ 'verification.phoneHash': 1 }, { sparse: true });
+// One ID per account, enforced by the database too (two checks finishing at the same moment can't both win).
+participantSchema.index({ 'verification.identityHash': 1 }, { unique: true, sparse: true });
 participantSchema.index({ 'linkedin.sub': 1 }, { sparse: true });
 participantSchema.index({ 'payout.accountHash': 1 }, { unique: true, sparse: true });
 

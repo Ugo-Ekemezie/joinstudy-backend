@@ -11,17 +11,6 @@ import * as verify from './verification.service';
  */
 const router = Router();
 
-const sendSchema = z.object({
-  phone: z.string().trim().min(6, 'Enter your phone number.').max(24),
-  channel: z.enum(['whatsapp', 'sms']).default('whatsapp'),
-});
-const codeSchema = z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code.') });
-const selfieSchema = z.object({
-  session: z.string().min(8).max(200),
-  // Test provider only: which result to pretend the check returned.
-  testOutcome: z.enum(['verified', 'retry', 'review', 'duplicate']).optional(),
-});
-
 router.get('/', asyncHandler(async (req: Request, res: Response) => {
   apiSuccessResponse(res, 'ok', await verify.status(req.user!.id));
 }));
@@ -30,27 +19,32 @@ router.post('/consent', asyncHandler(async (req: Request, res: Response) => {
   apiSuccessResponse(res, 'Thanks.', await verify.consent(req.user!.id));
 }));
 
-router.post('/phone/send', validate(sendSchema), asyncHandler(async (req: Request, res: Response) => {
-  const r = await verify.sendCode(req.user!.id, req.body.phone, req.body.channel);
-  apiSuccessResponse(res, r.channel === 'whatsapp' ? 'We sent a code on WhatsApp.' : 'We sent a code by text message.', r);
+/** Opens a Didit session: the browser goes to `url` (null with the test provider). */
+router.post('/start', asyncHandler(async (req: Request, res: Response) => {
+  apiSuccessResponse(res, 'ok', await verify.start(req.user!.id));
 }));
 
-router.post('/phone/verify', validate(codeSchema), asyncHandler(async (req: Request, res: Response) => {
-  apiSuccessResponse(res, 'Number confirmed.', await verify.checkCode(req.user!.id, req.body.code));
+/** Nigeria: the typed NIN, looked up with NIMC at once (no redirect). A selfie only if something looks off. */
+router.post('/nin', validate(z.object({ nin: z.string().min(1, 'Type your NIN.').max(20) })), asyncHandler(async (req: Request, res: Response) => {
+  const r = await verify.checkNin(req.user!.id, req.body.nin);
+  apiSuccessResponse(res, r.result === 'verified' ? 'You’re verified.' : 'ok', r);
 }));
 
-router.post('/selfie/start', asyncHandler(async (req: Request, res: Response) => {
-  apiSuccessResponse(res, 'ok', await verify.startSelfie(req.user!.id));
+/** Back from Didit, or the page is open: fetches the result from Didit. */
+router.post('/refresh', asyncHandler(async (req: Request, res: Response) => {
+  const s = await verify.refresh(req.user!.id);
+  apiSuccessResponse(res, s.status === 'verified' ? 'You’re verified.' : 'ok', s);
 }));
 
-router.post('/selfie/complete', validate(selfieSchema), asyncHandler(async (req: Request, res: Response) => {
-  const s = await verify.completeSelfie(req.user!.id, req.body.session, req.body.testOutcome);
-  apiSuccessResponse(res, s.status === 'verified' ? 'You’re verified.' : 'Selfie checked.', s);
+/** Test provider only (outside production): which result to pretend Didit returned. */
+const testFinishSchema = z.object({ outcome: z.enum(['Approved', 'Declined', 'In Review']), number: z.string().regex(/^[A-Z0-9]{6,20}$/i).optional() });
+router.post('/test-finish', validate(testFinishSchema), asyncHandler(async (req: Request, res: Response) => {
+  apiSuccessResponse(res, 'ok', await verify.testFinish(req.user!.id, req.body.outcome, req.body.number));
 }));
 
-/** Smile ID's results (mounted in app.ts at /api/verification/smileid/webhook, before the sign-in check). */
-export const smileIdWebhook = asyncHandler(async (req: Request, res: Response) => {
-  const r = await verify.smileWebhook(req.headers as Record<string, unknown>, req.body || {});
+/** Didit's results (mounted in app.ts at /api/verification/didit/webhook with a raw body, before the sign-in check). */
+export const diditWebhook = asyncHandler(async (req: Request, res: Response) => {
+  const r = await verify.diditWebhook(req.body as Buffer, req.headers as Record<string, unknown>);
   res.json({ success: true, ...r });
 });
 

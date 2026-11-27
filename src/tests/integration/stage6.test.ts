@@ -7,7 +7,7 @@ import { signAccessToken } from '../../utils/jwt';
 import { ParticipantModel } from '../../modules/user/models/participant.model';
 import { SurveyActionModel, SurveyModel } from '../../modules/survey/survey.model';
 import { TransactionModel } from '../../modules/wallet/transaction.model';
-import { approve } from '../../modules/billing/launch.service';
+import { goLive } from '../../modules/billing/launch.service';
 import { BookingModel } from '../../modules/run/booking.model';
 import { MessageModel } from '../../modules/run/message.model';
 import { sendDueReminders } from '../../modules/run/booking.service';
@@ -45,7 +45,7 @@ async function liveStudy(auth: Auth, method: string, plan: Record<string, object
   for (const step of ['basics', 'audience', 'setup', 'pay']) await api.put(`/api/surveys/${id}/plan/${step}`).set(auth).send({ data: full[step], final: true }).expect(200);
   const r = await api.post(`/api/surveys/${id}/launch/pay`).set(auth).send({ method: 'card', agree: true, receipt: RECEIPT }).expect(201);
   await api.post(`/api/billing/test-confirm/${r.body.data.fundingId}`).set(auth).expect(200);
-  await approve(id);
+  await goLive(id);
   return id;
 }
 const join = (p: Auth, id: string) => api.get(`/api/surveys/check-eligibility/${id}`).set(p);

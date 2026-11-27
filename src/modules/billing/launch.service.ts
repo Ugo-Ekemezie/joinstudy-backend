@@ -10,7 +10,7 @@ import { TransactionModel } from '../wallet/transaction.model';
 import { planView } from '../survey/plan.service';
 import { hourly } from '../survey/plan';
 import { FundingModel } from './funding.model';
-import { cardPaymentStatus, createCardPayment, providerName, refundCard } from './provider';
+import { cardPaymentStatus, createCardPayment, disableCheckout, providerName, refundCard } from './provider';
 
 /**
  * Stage 5: fund and launch. Researchers pay the full cost of a study up front (card or invoice);
@@ -20,6 +20,8 @@ import { cardPaymentStatus, createCardPayment, providerName, refundCard } from '
 const round = (n: number) => Math.round(n * 100) / 100;
 const BOOKING = ['interview', 'focus-group'];
 const reviewInbox = () => env.REVIEW_INBOX || env.LEADS_INBOX;
+/** Payments made by card (refunded to the card, not as credit). */
+const CARD = ['flutterwave', 'stripe', 'test'];
 
 async function owned(userId: string, id: string) {
   if (!isValidObjectId(id)) throw new AppError('Study not found.', 404);
@@ -88,20 +90,68 @@ async function nextNumber() {
 }
 
 /**
- * Card payments are confirmed by Stripe's webhook. If it's missing or late (not set up, a missed call), this asks
- * Stripe directly, so a researcher who paid isn't left waiting. Runs when the pay, status or study page opens.
- * Errors are logged, never shown: the webhook can still confirm later.
+ * Card payments are confirmed by asking the provider (Flutterwave, or Stripe if switched back on). The webhook
+ * triggers this, and so does the researcher coming back from the checkout page or opening the pay, status or study
+ * page, so a researcher who paid is never left waiting on a missed webhook.
+ * Flutterwave: only "successful" with the amount and currency we asked for counts as paid.
+ * Errors are logged, never shown: the next check can still confirm it.
  */
 export async function syncCardPayments(surveyId: unknown) {
-  const pending: any[] = await FundingModel.find({ surveyId, status: 'pending', provider: 'stripe' }).select('providerRef');
+  const pending: any[] = await FundingModel.find({ surveyId, status: 'pending', provider: { $in: ['flutterwave', 'stripe'] } }).select('providerRef amount currency');
   for (const f of pending) {
     try {
-      const r = await cardPaymentStatus(String(f.providerRef || ''));
+      const r = await cardPaymentStatus(String(f.providerRef || ''), { amount: f.amount, currency: f.currency });
+      if (r?.providerTxId) await FundingModel.updateOne({ _id: f._id }, { $set: { providerTxId: r.providerTxId } });
       if (r?.status === 'succeeded') await markPaid(String(f._id), { cardLast4: r.last4 });
+      else if (r?.status === 'failed' && r.reason) logger.warn({ fundingId: String(f._id), reason: r.reason }, 'card payment not accepted');
     } catch (err: any) {
-      console.error('[payments] Could not check a card payment with Stripe:', err?.message || err);
+      logger.error({ err: err?.message || err, fundingId: String(f._id) }, '[payments] Could not check a card payment');
     }
   }
+  await refundStrayPayments(surveyId);
+}
+
+/**
+ * Cancels a study's unpaid payments (a new payment or a cancelled invoice replaces them). Flutterwave checkout pages
+ * are switched off, so an old tab can't take money for a payment we no longer count.
+ */
+async function cancelPending(surveyId: unknown) {
+  const pending: any[] = await FundingModel.find({ surveyId, status: 'pending' }).select('checkoutUrl');
+  await FundingModel.updateMany({ surveyId, status: 'pending' }, { $set: { status: 'cancelled' } });
+  for (const f of pending) await disableCheckout(f.checkoutUrl);
+}
+
+/**
+ * Safety net: a card payment finished on a checkout we had already replaced (two tabs, a slow card) is refunded in
+ * full, and we're told. Covers the last 7 days.
+ */
+async function refundStrayPayments(surveyId: unknown) {
+  const stray: any[] = await FundingModel.find({ surveyId, status: 'cancelled', provider: 'flutterwave', createdAt: { $gte: new Date(Date.now() - 7 * 864e5) } }).select('providerRef amount currency number');
+  for (const f of stray) {
+    try {
+      const r = await cardPaymentStatus(String(f.providerRef || ''), { amount: f.amount, currency: f.currency });
+      if (r?.status !== 'succeeded') continue;
+      const claimed = await FundingModel.updateOne({ _id: f._id, status: 'cancelled' }, { $set: { status: 'refunded', refunded: f.amount, providerTxId: r.providerTxId } });
+      if (!claimed.modifiedCount) continue;
+      try {
+        await refundCard(String(f.providerRef), f.amount, r.providerTxId);
+      } catch (err) {
+        // Not refunded: put it back so the next check tries again.
+        await FundingModel.updateOne({ _id: f._id }, { $set: { status: 'cancelled', refunded: 0 } });
+        throw err;
+      }
+      await sendMail({ to: reviewInbox(), subject: `Refunded a replaced card payment (${f.currency} ${Number(f.amount).toFixed(2)})`, text: `Study ${surveyId}: ${f.providerRef} was paid after it was replaced by a newer payment, so it was refunded in full.` });
+    } catch (err: any) {
+      logger.error({ err: err?.message, fundingId: String(f._id) }, '[payments] Could not refund a replaced card payment');
+    }
+  }
+}
+
+/** Every few minutes: card payments still waiting from the last 7 days (in case a webhook never came). */
+export async function syncRecentCardPayments() {
+  const since = new Date(Date.now() - 7 * 864e5);
+  const surveys = await FundingModel.distinct('surveyId', { provider: 'flutterwave', status: { $in: ['pending', 'cancelled'] }, createdAt: { $gte: since } });
+  for (const id of surveys) await syncCardPayments(id);
 }
 
 /** Everything the review, pay and status screens show. */
@@ -115,7 +165,7 @@ export async function launchView(userId: string, id: string) {
     paidIn(s._id),
     creditBalance(userId),
   ]);
-  let cards: 'stripe' | 'test' | 'unavailable';
+  let cards: 'flutterwave' | 'stripe' | 'test' | 'unavailable';
   try {
     cards = providerName();
   } catch {
@@ -153,7 +203,7 @@ export async function pay(userId: string, id: string, input: { method: 'card' | 
   if (!input.agree) throw new AppError('Please confirm the study has the approvals it needs and follows the research terms.', 400, 'agree_required');
 
   // A new payment replaces any unpaid invoice for this study.
-  await FundingModel.updateMany({ surveyId: s._id, status: 'pending' }, { $set: { status: 'cancelled' } });
+  await cancelPending(s._id);
 
   const due = view.due;
   if (due <= 0) {
@@ -188,12 +238,15 @@ export async function pay(userId: string, id: string, input: { method: 'card' | 
       fundingId: String(f._id),
       surveyId: String(s._id),
       email: f.receipt.email,
+      name: f.receipt.name,
       description: `joinStudy: ${view.plan.basics?.title || s.surveyName}`,
+      returnPath: `/dashboard/researcher/studies/${s._id}/launch/status`,
     });
     f.provider = intent.provider;
     f.providerRef = intent.providerRef;
+    if (intent.checkoutUrl) f.checkoutUrl = intent.checkoutUrl;
     await f.save();
-    return { fundingId: String(f._id), status: 'pending' as const, method: 'card' as const, provider: intent.provider, clientSecret: intent.clientSecret, publishableKey: intent.publishableKey, amount: rest, currency: f.currency };
+    return { fundingId: String(f._id), status: 'pending' as const, method: 'card' as const, provider: intent.provider, checkoutUrl: intent.checkoutUrl, clientSecret: intent.clientSecret, publishableKey: intent.publishableKey, amount: rest, currency: f.currency };
   }
 
   // Invoice: we email it; the study waits until the money arrives.
@@ -225,7 +278,7 @@ export async function pay(userId: string, id: string, input: { method: 'card' | 
 /** The researcher cancels an unpaid invoice to change the plan or pay by card instead. */
 export async function cancelInvoice(userId: string, id: string) {
   const s = await owned(userId, id);
-  await FundingModel.updateMany({ surveyId: s._id, status: 'pending' }, { $set: { status: 'cancelled' } });
+  await cancelPending(s._id);
   if (s.launchStage === 'awaiting-payment') {
     s.launchStage = (await paidIn(s._id)) > 0 ? 'changes-needed' : 'none';
     await s.save();
@@ -354,7 +407,7 @@ export async function refundUnpublished(userId: string, id: string) {
   const fundings: any[] = await FundingModel.find({ surveyId: s._id, status: 'paid' });
   for (const f of fundings) {
     let toCredit = f.creditUsed || 0;
-    if (f.amount > 0 && (f.provider === 'stripe' || f.provider === 'test')) await refundCard(f.providerRef, f.amount);
+    if (f.amount > 0 && CARD.includes(f.provider)) await refundCard(f.providerRef, f.amount, f.providerTxId);
     else toCredit += f.amount || 0;
     if (toCredit > 0) {
       await TransactionModel.updateOne(
@@ -364,7 +417,7 @@ export async function refundUnpublished(userId: string, id: string) {
       );
     }
     f.status = 'refunded';
-    f.refunded = f.provider === 'stripe' || f.provider === 'test' ? f.amount : 0;
+    f.refunded = CARD.includes(f.provider) ? f.amount : 0;
     await f.save();
     await TransactionModel.updateOne({ ledgerKey: `${f._id}:funding` }, { $set: { status: 'refunded' } });
   }
@@ -404,7 +457,7 @@ function letWaitingIn() {
     .catch((error) => logger.error({ error }, 'Letting people in from the waitlist failed'));
 }
 
-/** Called by the webhook (Stripe), the test provider, the review script (invoices), or straight away for credit. Safe to call twice. */
+/** Called after the provider confirms a card payment (Flutterwave or Stripe), the test provider, the review script (invoices), or straight away for credit. Safe to call twice. */
 export async function markPaid(fundingId: string, extra: { cardLast4?: string } = {}) {
   const f: any = await FundingModel.findById(fundingId);
   if (!f) throw new AppError('Payment not found.', 404);
@@ -491,7 +544,7 @@ export async function reject(surveyId: string, note: string) {
   const manual: string[] = [];
   for (const f of fundings) {
     if (f.status === 'pending') { f.status = 'cancelled'; await f.save(); continue; }
-    if (f.provider === 'stripe' || f.provider === 'test') await refundCard(f.providerRef, f.amount);
+    if (CARD.includes(f.provider)) await refundCard(f.providerRef, f.amount, f.providerTxId);
     else if (f.amount > 0) manual.push(`${f.number}: ${f.currency} ${f.amount.toFixed(2)} by bank transfer`);
     if (f.creditUsed > 0) {
       await TransactionModel.updateOne({ ledgerKey: `${f._id}:credit-return` }, { $setOnInsert: { ownerId: f.researcherId, ownerType: 'researcher', kind: 'credit', status: 'available', amount: f.creditUsed, currency: f.currency, surveyId: f.surveyId, description: 'Credit returned' } }, { upsert: true });
@@ -585,11 +638,12 @@ export async function addPlaces(userId: string, id: string, input: { extra?: num
     return { fundingId: String(f._id), status: 'paid' as const, method: 'credit' as const, extra };
   }
   if (input.method === 'card') {
-    const intent = await createCardPayment({ amount: rest, currency: f.currency, fundingId: String(f._id), surveyId: String(s._id), email: f.receipt?.email, description: `joinStudy: ${extra} more places` });
+    const intent = await createCardPayment({ amount: rest, currency: f.currency, fundingId: String(f._id), surveyId: String(s._id), email: f.receipt?.email, name: f.receipt?.name, description: `joinStudy: ${extra} more places`, returnPath: `/dashboard/researcher/studies/${s._id}?paid=1` });
     f.provider = intent.provider;
     f.providerRef = intent.providerRef;
+    if (intent.checkoutUrl) f.checkoutUrl = intent.checkoutUrl;
     await f.save();
-    return { fundingId: String(f._id), status: 'pending' as const, method: 'card' as const, provider: intent.provider, clientSecret: intent.clientSecret, publishableKey: intent.publishableKey, amount: rest, currency: f.currency, extra };
+    return { fundingId: String(f._id), status: 'pending' as const, method: 'card' as const, provider: intent.provider, checkoutUrl: intent.checkoutUrl, clientSecret: intent.clientSecret, publishableKey: intent.publishableKey, amount: rest, currency: f.currency, extra };
   }
   f.provider = 'bank';
   f.number = await nextNumber();

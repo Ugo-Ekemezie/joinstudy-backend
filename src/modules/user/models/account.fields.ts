@@ -42,7 +42,7 @@ export const hideSecrets = (schema: Schema) => {
     transform: (_doc: unknown, ret: Record<string, unknown>) => {
       for (const k of ['password', 'verificationToken', 'verificationTokenExpires', 'verificationSentAt', 'otp', 'otpExpires', 'otpAttempts', 'resetToken', 'resetTokenExpires', 'institutionCode', 'institutionCodeExpires', 'institutionCodeAttempts', 'institutionCodeSentAt', 'emailChangeToken', 'emailChangeExpires', '__v', 'id']) delete ret[k];
       const v = ret.verification as Record<string, unknown> | undefined;
-      if (v) for (const k of ['phoneHash', 'pending', 'sends', 'selfieSession']) delete v[k];
+      if (v) for (const k of ['identityHash', 'sessionId', 'phoneHash', 'pending', 'sends', 'selfieSession']) delete v[k];
       const li = ret.linkedin as Record<string, unknown> | undefined;
       if (li) delete li.sub;
       delete ret.linkedinState;
