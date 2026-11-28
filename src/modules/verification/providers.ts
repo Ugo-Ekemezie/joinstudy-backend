@@ -220,7 +220,7 @@ export const diditNinLookup: NinLookupProvider = {
     let res: Response;
     try {
       res = await fetch(`${diditBase()}/v3/database-validation/`, { method: 'POST', headers: { 'x-api-key': env.DIDIT_API_KEY, Accept: 'application/json' }, body: form });
-      console.log({res})
+      const data = await res.json()
     } catch {
       return { outcome: 'unavailable', nameMatch: null, birthMatch: null, firstName: null, lastName: null, middleName: null, dateOfBirth: null };
     }

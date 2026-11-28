@@ -249,7 +249,6 @@ export async function checkNin(participantId: string, rawNin: string) {
   const r = await lookup.lookup({ nin, firstName: p.firstName || '', lastName: p.lastName || '', participantId: String(p._id) });
   v.method = 'nin';
   v.provider = lookup.name;
-  console.log({result: r})
   if (r.outcome === 'unavailable') throw new AppError('NIMC isn’t answering right now. Try again in a few minutes.', 503, 'nimc_unavailable');
   if (r.outcome === 'no_match' || r.outcome === 'invalid') {
     v.attempts = (v.attempts || 0) + 1;
