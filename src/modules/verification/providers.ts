@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import AppError from '../../error-helpers/appError';
 import logger from '../../config/logger';
 import { env } from '../../config/env';
+import { opsAlert } from '../../utils/opsAlert';
 
 /**
  * Participant Stage 1: identity checks happen on Didit (didit.me). joinStudy keeps only the result, the session id,
@@ -100,7 +101,9 @@ export function parseDecision(d: any, method: Method): IdentityResult {
   };
 }
 
-const workflowFor = (method: Method) => (method === 'nin' ? env.DIDIT_WORKFLOW_NIN : env.DIDIT_WORKFLOW_ID);
+// The selfie step for a NIN that looked off uses DIDIT_WORKFLOW_NIN. Until that workflow is set up, the ID + selfie
+// workflow stands in, so the person isn't stuck (npm run check-setup flags the missing setting).
+const workflowFor = (method: Method) => (method === 'nin' ? env.DIDIT_WORKFLOW_NIN || env.DIDIT_WORKFLOW_ID : env.DIDIT_WORKFLOW_ID);
 
 export const diditIdentity: IdentityProvider = {
   name: 'didit',
@@ -172,7 +175,7 @@ export function diditSignatureOk(raw: Buffer, headers: Record<string, unknown>, 
  * not billed). invalid: the registry refused the input.
  */
 export interface NinLookup {
-  outcome: 'match' | 'partial' | 'no_match' | 'unavailable' | 'invalid';
+  outcome: 'match' | 'partial' | 'no_match' | 'unavailable' | 'invalid' | 'setup_error';
   nameMatch: 'full_match' | 'partial_match' | 'no_match' | null;
   birthMatch: 'full_match' | 'partial_match' | 'no_match' | null;
   /** The NIMC record's names and birth date (never stored; compared with the account, then dropped). */
@@ -217,23 +220,35 @@ export const diditNinLookup: NinLookupProvider = {
     form.set('national_id', nin);
     if (dateOfBirth) form.set('date_of_birth', dateOfBirth);
     form.set('vendor_data', participantId);
+    const none = { nameMatch: null, birthMatch: null, firstName: null, lastName: null, middleName: null, dateOfBirth: null };
     let res: Response;
     try {
       res = await fetch(`${diditBase()}/v3/database-validation/`, { method: 'POST', headers: { 'x-api-key': env.DIDIT_API_KEY, Accept: 'application/json' }, body: form });
-      const data = await res.json()
     } catch {
-      return { outcome: 'unavailable', nameMatch: null, birthMatch: null, firstName: null, lastName: null, middleName: null, dateOfBirth: null };
+      return { outcome: 'unavailable', ...none };
     }
+    // Read the answer once (a body can only be read once).
     let data: any = null;
     try {
       data = await res.json();
     } catch {
       data = null;
     }
-    if (res.status === 400) return { outcome: 'invalid', nameMatch: null, birthMatch: null, firstName: null, lastName: null, middleName: null, dateOfBirth: null };
+    if (res.status === 400) return { outcome: 'invalid', ...none };
+    if (res.status === 401 || res.status === 402 || res.status === 403) {
+      // Our side: the key, its access, the account's credit, or the NIN check not switched on for us. Didit's own
+      // reason is logged and emailed to the team; it never contains the NIN.
+      const reason = String(data?.detail || data?.message || data?.error || JSON.stringify(data) || '').slice(0, 300);
+      await opsAlert(
+        'didit-nin-setup',
+        `Didit refused the NIN check (${res.status})`,
+        `Didit answered ${res.status}: ${reason || '(no reason given)'}\n\nUsual causes: no credit in Didit → Billing; the Nigeria National ID (NIMC) check not switched on for the live application (ask Didit support); or the API key's access (Developers → API keys). Run: npm run check-setup`
+      );
+      return { outcome: 'setup_error', ...none };
+    }
     if (!res.ok) {
-      logger.warn({ status: res.status }, 'Didit NIN lookup failed'); // never log the NIN
-      return { outcome: 'unavailable', nameMatch: null, birthMatch: null, firstName: null, lastName: null, middleName: null, dateOfBirth: null };
+      logger.warn({ status: res.status, didit: data?.detail || data?.message }, 'Didit NIN lookup failed'); // never the NIN
+      return { outcome: 'unavailable', ...none };
     }
     return parseNinLookup(data);
   },

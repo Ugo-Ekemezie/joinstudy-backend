@@ -4,6 +4,7 @@ import AppError from '../../error-helpers/appError';
 import { config, env } from '../../config/env';
 import logger from '../../config/logger';
 import { sendMail } from '../../utils/mailer';
+import { opsAlert } from '../../utils/opsAlert';
 import { ParticipantModel } from '../user/models/participant.model';
 import { TransactionModel } from '../wallet/transaction.model';
 import { WalletService } from '../wallet/wallet.service';
@@ -86,16 +87,31 @@ const methodView = (p: any) =>
     : null;
 
 /** The ways to be paid in a country, with the bank list from the provider. */
-async function methodsFor(country: string): Promise<MethodOption[]> {
+/**
+ * The ways to be paid in a country, with the bank list from the provider. If the list can't be loaded (Flutterwave
+ * refusing our key, or not answering), the team is emailed and the page says so instead of showing an empty list.
+ */
+async function methodsFor(country: string): Promise<MethodOption[] & { banksUnavailable?: boolean }> {
   const base = paysOutTo(country) ? METHODS[country] || [] : [];
   if (!base.some((o) => o.method === 'bank')) return base;
   let banks: string[] = [];
+  let why = '';
   try {
     banks = (await payoutProvider().banks(country)).map((b) => b.name);
+    if (!banks.length) why = 'Flutterwave returned an empty bank list.';
   } catch (err: any) {
-    logger.error({ err: err?.message, country }, 'Could not load the bank list');
+    why = err?.message || String(err);
   }
-  return base.map((o) => (o.method === 'bank' ? { ...o, institutions: banks } : o));
+  const out: MethodOption[] & { banksUnavailable?: boolean } = base.map((o) => (o.method === 'bank' ? { ...o, institutions: banks } : o));
+  if (why) {
+    out.banksUnavailable = true;
+    await opsAlert(
+      `banks-${country}`,
+      `Participants can't add a bank in ${country}`,
+      `Loading the ${country} bank list from Flutterwave failed: ${why}\n\nUsual causes: FLW_SECRET_KEY missing or a test key on the live server, PAYOUT_PROVIDER not flutterwave, or the Flutterwave account not approved for transfers yet. Run: npm run check-setup`
+    );
+  }
+  return out;
 }
 
 async function institutionCode(country: string, method: PayoutMethod, institution: string) {
@@ -121,7 +137,8 @@ function cleanAccount(country: string, method: PayoutMethod, raw: string) {
 export async function payoutMethod(participantId: string) {
   const p = await me(participantId);
   const country = countryOf(p);
-  return { country, currency: LOCAL_CURRENCY[country] || null, payoutsOpen: paysOutTo(country), automatic: automatic(), options: await methodsFor(country), current: methodView(p), holdUntil: p.payoutHoldUntil && p.payoutHoldUntil > new Date() ? p.payoutHoldUntil : null, nextPayoutAt: nextPayoutAt() };
+  const options = await methodsFor(country);
+  return { country, currency: LOCAL_CURRENCY[country] || null, payoutsOpen: paysOutTo(country), automatic: automatic(), banksUnavailable: Boolean(options.banksUnavailable), options: [...options], current: methodView(p), holdUntil: p.payoutHoldUntil && p.payoutHoldUntil > new Date() ? p.payoutHoldUntil : null, nextPayoutAt: nextPayoutAt() };
 }
 
 /** Canvas 6.2: checks the account with the provider. The name must be theirs; one account per person. */

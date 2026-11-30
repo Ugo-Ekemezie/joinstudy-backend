@@ -1,3 +1,6 @@
+// Error tracking starts first, so it sees startup crashes too (off until SENTRY_DSN is set).
+import './config/sentry';
+import { moneySettingProblems } from './config/moneyCheck';
 import app from './app';
 import { connectRedis, logger, env, connectDB } from './config';
 import { sendDueReminders } from './modules/run/booking.service';
@@ -14,6 +17,8 @@ import { remindUnpublished, syncRecentCardPayments } from './modules/billing/lau
 const REMINDER_EVERY_MS = 5 * 60 * 1000;
 
 async function bootstrap() {
+  // Money settings that look like naira while the currency is US dollars (e.g. MIN_PAYOUT_AMOUNT=5000 → $5,000).
+  for (const problem of moneySettingProblems()) logger.error(`⚠️  Check the settings: ${problem}`);
   try {
     await connectDB();
     connectRedis();

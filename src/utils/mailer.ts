@@ -26,8 +26,8 @@ export async function sendMail(message: MailMessage) {
   }
 
   try {
-    // Brevo requires HTML content. If it isn't provided, we fall back to a safe text format.
-    const htmlContent = message.html || `<p style="white-space: pre-line;">${message.text}</p>`;
+    // Every email goes out in the joinStudy layout (logo header + footer). Text-only emails are escaped and linked.
+    const htmlContent = brandedHtml(message.html ?? textToHtml(message.text));
 
     const response = await axios.post(
       'https://api.brevo.com/v3/smtp/email',
@@ -68,8 +68,35 @@ export async function sendMail(message: MailMessage) {
   }
 }
 
-const wrap = (body: string) =>
-  `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#120e22;max-width:520px">${body}<p style="color:#7f7a96;font-size:13px">joinStudy · hello@joinstudy.io</p></div>`;
+const escapeHtml = (s: string) =>
+  s.replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]!);
+
+/** Plain text to safe HTML: escapes it, keeps line breaks and turns web addresses into links. */
+export function textToHtml(text: string) {
+  return escapeHtml(text || '')
+    .replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)'"]/g, (url) => `<a href="${url}" style="color:#5b3fd6">${url}</a>`)
+    .split(/\n{2,}/)
+    .map((para) => `<p style="margin:0 0 14px">${para.replace(/\n/g, '<br>')}</p>`)
+    .join('');
+}
+
+/**
+ * The joinStudy email layout: the logo header (a hosted PNG, since email apps don't show SVG),
+ * the message, then the footer. Tables and inline styles so it holds up in Gmail, Outlook and Apple Mail.
+ * The header image has the navy background baked in, so the logo stays readable in dark mode too.
+ */
+export function brandedHtml(body: string) {
+  return `<!doctype html><html><body style="margin:0;padding:0;background:#f4f3f8">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f3f8"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:520px;background:#ffffff;border-radius:14px;overflow:hidden">
+<tr><td style="background:#100E23;padding:0;line-height:0"><a href="${env.FRONTEND_URL}" style="display:block"><img src="${env.EMAIL_LOGO_URL}" width="520" alt="joinStudy" style="display:block;width:100%;max-width:520px;height:auto;border:0;color:#ffffff;font-family:Arial,sans-serif;font-size:22px;font-weight:700"></a></td></tr>
+<tr><td style="padding:28px 28px 8px;font-family:Arial,sans-serif;font-size:15px;line-height:1.6;color:#120e22">${body}</td></tr>
+<tr><td style="padding:8px 28px 24px;font-family:Arial,sans-serif;font-size:13px;line-height:1.5;color:#7f7a96">joinStudy Inc. · <a href="mailto:hello@joinstudy.io" style="color:#7f7a96">hello@joinstudy.io</a></td></tr>
+</table></td></tr></table></body></html>`;
+}
+
+// The layout (logo, footer) is added in sendMail, so these templates hold only the message itself.
+const wrap = (body: string) => body;
 
 export const emails = {
   verify: (name: string, link: string): Omit<MailMessage, 'to'> => ({

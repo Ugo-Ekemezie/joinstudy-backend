@@ -57,6 +57,8 @@ export function openAccount(ref: string): Account {
 // ---- Flutterwave ----
 
 const bankCache = new Map<string, { at: number; list: Bank[] }>();
+/** Tests only: forget the cached bank lists. */
+export const clearBankCache = () => bankCache.clear();
 const rateCache = new Map<string, { at: number; rate: number }>();
 const DAY = 864e5;
 

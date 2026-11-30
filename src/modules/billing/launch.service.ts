@@ -591,7 +591,7 @@ export async function fundingDocument(userId: string, fundingId: string) {
   const bank = kind === 'Invoice' && env.INVOICE_BANK_DETAILS ? `<h2>Pay to</h2><p>${esc(env.INVOICE_BANK_DETAILS).replace(/\\n/g, '<br>')}</p><p>Reference: <b>${esc(f.providerRef)}</b></p>` : '';
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${kind} ${esc(f.number || '')}</title>
 <style>body{font-family:system-ui,sans-serif;color:#120e22;max-width:720px;margin:40px auto;padding:0 20px;line-height:1.5}table{width:100%;border-collapse:collapse}td{padding:8px 0;border-bottom:1px solid #ebe9f2}td:last-child{text-align:right}.tot td{font-weight:700;border:0}h1{margin:0 0 4px}small{color:#646080}</style></head><body>
-<h1>${kind}${f.number ? ` ${esc(f.number)}` : ''}</h1><small>joinStudy · ${new Date(f.paidAt || f.createdAt).toDateString()}</small>
+<h1>${kind}${f.number ? ` ${esc(f.number)}` : ''}</h1><small>Joinstudy Inc. · Ottawa, Ontario, Canada · joinstudy.io · ${new Date(f.paidAt || f.createdAt).toDateString()}</small>
 <p><b>${esc(f.receipt?.name)}</b><br>${esc(f.receipt?.organization)}<br>${esc(f.receipt?.country)}${f.receipt?.reference ? `<br>Grant or PO reference: ${esc(f.receipt.reference)}` : ''}</p>
 <p>Study: ${esc(s?.plan?.basics?.title || s?.surveyName)}</p>
 <table>${rows.map(([a, c]) => `<tr><td>${esc(a)}</td><td>${esc(c)}</td></tr>`).join('')}<tr class="tot"><td>${kind === 'Receipt' ? 'Paid' : 'Due'}${f.cardLast4 ? ` (card ending ${esc(f.cardLast4)})` : ''}</td><td>${money(f.amount)}</td></tr></table>

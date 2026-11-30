@@ -22,13 +22,15 @@
     "trim-participant-profiles": "ts-node src/scripts/trim-participant-profiles.ts",
     "check-google": "ts-node src/scripts/check-google.ts",
     "drafts-to-default-currency": "ts-node src/scripts/drafts-to-default-currency.ts",
-    "check-stripe": "ts-node src/scripts/check-stripe.ts"
+    "check-stripe": "ts-node src/scripts/check-stripe.ts",
+    "check-setup": "ts-node src/scripts/check-setup.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
+    "@sentry/node": "^9.47.2",
     "axios": "^1.21.0",
     "bcrypt": "^6.0.0",
     "bcryptjs": "^3.0.2",

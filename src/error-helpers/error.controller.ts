@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import logger from "../config/logger";
 import MongoDBError from "./mongoDBError";
+import { reportError } from "../config/sentry";
 
 /**
  * Error handling middleware at the application level.
@@ -17,7 +18,10 @@ export default (err: any, req: Request, res: Response, _next: NextFunction) => {
     const statusCode = Number(error.statusCode) || 500;
     const operational = Boolean(error.isOperational) || statusCode < 500;
 
-    if (!operational) logger.error({ err }, "Unhandled error");
+    if (!operational) {
+        logger.error({ err }, "Unhandled error");
+        reportError(err, `${req.method} ${req.route?.path || req.path}`);
+    }
     if (process.env.DEBUG_ERRORS && !operational) console.error(err);
 
     const message =

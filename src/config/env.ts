@@ -12,6 +12,17 @@ const bool = (fallback: boolean) =>
         : ['1', 'true', 'yes'].includes(v.toLowerCase())
     );
 
+/** https://joinstudy.io → [https://joinstudy.io, https://www.joinstudy.io] (and the other way round). */
+function siteOrigins(url: string) {
+  try {
+    const u = new URL(url);
+    const bare = u.hostname.replace(/^www\./, '');
+    return [`${u.protocol}//${bare}`, `${u.protocol}//www.${bare}`];
+  } catch {
+    return [];
+  }
+}
+
 const envSchema = z.object({
   // Server
   PORT: z.string().default('5000'),
@@ -35,10 +46,6 @@ const envSchema = z.object({
   CORS_ORIGINS: z.string().optional(),
 
   // Email
-  SMTP_HOST: z.string().optional(),
-  SMTP_PORT: z.string().default('587'),
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
   REQUIRE_EMAIL_VERIFICATION: bool(true),
   LEADS_INBOX: z.string().default('hello@joinstudy.io'),
 
@@ -61,33 +68,11 @@ const envSchema = z.object({
   TURNSTILE_SECRET: z.string().optional(),
   REQUIRE_PARTICIPANT_VERIFICATION: bool(true),
 
-  // Phone verification - Termii
-  PHONE_PROVIDER: z.string().default('termii'),
-  TERMII_API_KEY: z.string().optional(),
-  TERMII_BASE_URL: z.string().default('https://api.ng.termii.com'),
-  TERMII_SENDER_ID: z.string().default('joinStudy'),
-  TERMII_CHANNEL: z.string().default('dnd'),
-  TERMII_WHATSAPP_FROM: z.string().optional(),
-
-  // Selfie verification - Smile ID
-  SELFIE_PROVIDER: z.string().default('smileid'),
-  SMILEID_PARTNER_ID: z.string().optional(),
-  SMILEID_API_KEY: z.string().optional(),
-  SMILEID_ENV: z.enum(['sandbox', 'production']).default('sandbox'),
-  SMILEID_CALLBACK_URL: z.string().optional(),
-  SMILEID_COMPANY_NAME: z.string().default('joinStudy'),
-  SMILEID_LOGO_URL: z.string().optional(),
-  SMILEID_POLICY_URL: z.string().optional(),
-
-  // NIN verification - Prembly
-  VERIFICATION_METHODS: z.string().default('selfie,nin'),
-  NIN_PROVIDER: z.string().default('prembly'),
+  // Identity checks: Didit only (NIN with NIMC for Nigerians; ID + selfie elsewhere). Termii, Smile ID and Prembly
+  // were removed; their old settings can be deleted from the server.
   VERIFY_PROVIDER: z.string().default('didit'),
-  PREMBLY_API_KEY: z.string().optional(),
-  PREMBLY_APP_ID: z.string().optional(),
-  PREMBLY_BASE_URL: z.string().default('https://api.prembly.com'),
 
-  // Phone hashing
+  // Secret for the one-way codes of ID numbers and payout accounts (name kept from the old phone step).
   PHONE_HASH_SECRET: z.string().optional(),
 
   // Participant Stage 2 - LinkedIn
@@ -100,7 +85,7 @@ const envSchema = z.object({
   MAIL_FROM: z.string().default('joinStudy <hello@joinstudy.io>'),
   APP_NAME: z.string(),
   
-  EMAIL_LOGO_URL: z.string().default('https://www.joinstudy.io/email-header.png'),
+  EMAIL_LOGO_URL: z.string().default('https://joinstudy.io/email-header.png'),
   // PAYMENT
   PAYMENT_PROVIDER: z.string().default('flutterwave'),
 
@@ -198,10 +183,15 @@ export const config = {
     8
   ),
 
-  corsOrigins: (env.CORS_ORIGINS || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean),
+  // Browsers allowed to call the API: CORS_ORIGINS, plus the site itself (FRONTEND_URL) with and without www, so
+  // moving between https://joinstudy.io and https://www.joinstudy.io can never lock the site out of its own API.
+  corsOrigins: [
+    ...new Set(
+      [...(env.CORS_ORIGINS || '').split(','), ...(env.NODE_ENV === 'production' ? siteOrigins(env.FRONTEND_URL) : [])]
+        .map((s) => s.trim().replace(/\/+$/, ''))
+        .filter(Boolean)
+    ),
+  ],
 
   participantCountries: env.PARTICIPANT_COUNTRIES
     .split(',')

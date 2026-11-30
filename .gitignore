@@ -1,4 +1,10 @@
 node_modules
 .env
+.env.*
+!.env.example
 dist
+logs/
+*.log
+.DS_Store
+coverage
 ask-field-firebase-adminsdk-*.json
