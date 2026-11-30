@@ -1,13 +1,14 @@
+import {it, expect, describe} from 'vitest'
 import http from 'http';
 import crypto from 'crypto';
 import { AddressInfo } from 'net';
-import { env } from '../../config/env';
-import { cardPaymentStatus, createCardPayment, flwRef, refundCard } from '../../modules/billing/provider';
-import { flutterwaveWebhookOk } from '../../utils/flutterwave';
-import { flutterwavePayouts, openAccount, sealAccount } from '../../modules/payouts/provider';
-import { lastPayoutAt, localRound, nextPayoutAt } from '../../modules/payouts/payouts.service';
-import { canonicalJson, diditIdentity, diditSignatureOk, methodFor, parseDecision, parseNinLookup } from '../../modules/verification/providers';
-import { birthMatches, nameOnId } from '../../modules/verification/verification.service';
+import { env } from '../../src/config/env';
+import { cardPaymentStatus, createCardPayment, flwRef, refundCard } from '../../src/modules/billing/provider';
+import { flutterwaveWebhookOk } from '../../src/utils/flutterwave';
+import { flutterwavePayouts, openAccount, sealAccount } from '../../src/modules/payouts/provider';
+import { lastPayoutAt, localRound, nextPayoutAt } from '../../src/modules/payouts/payouts.service';
+import { canonicalJson, diditIdentity, diditSignatureOk, methodFor, parseDecision, parseNinLookup } from '../../src/modules/verification/providers';
+import { birthMatches, nameOnId } from '../../src/modules/verification/verification.service';
 
 /**
  * Flutterwave (cards and payouts) and Didit (identity) against a fake server that answers like they do:

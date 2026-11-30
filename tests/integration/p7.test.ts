@@ -1,18 +1,19 @@
+import {it, expect} from 'vitest'
 import request from 'supertest';
 import mongoose from 'mongoose';
-import app from '../../app';
-import { connectDB } from '../../config/database';
-import { outbox } from '../../utils/mailer';
-import { hashPassword } from '../../utils/hash';
-import { signAccessToken, signRefreshToken } from '../../utils/jwt';
-import { ParticipantModel } from '../../modules/user/models/participant.model';
-import { SurveyActionModel, SurveyModel } from '../../modules/survey/survey.model';
-import { goLive } from '../../modules/billing/launch.service';
-import { TransactionModel } from '../../modules/wallet/transaction.model';
-import { MessageModel } from '../../modules/run/message.model';
-import { releaseStudy } from '../../modules/account/help.service';
-import { ClosedIdentityModel, SupportCaseModel } from '../../modules/account/models';
-import { wantsMessageEmails } from '../../modules/account/settings.service';
+import app from '../../src/app';
+import { connectDB } from '../../src/config/database';
+import { outbox } from '../../src/utils/mailer';
+import { hashPassword } from '../../src/utils/hash';
+import { signAccessToken, signRefreshToken } from '../../src/utils/jwt';
+import { ParticipantModel } from '../../src/modules/user/models/participant.model';
+import { SurveyActionModel, SurveyModel } from '../../src/modules/survey/survey.model';
+import { goLive } from '../../src/modules/billing/launch.service';
+import { TransactionModel } from '../../src/modules/wallet/transaction.model';
+import { MessageModel } from '../../src/modules/run/message.model';
+import { releaseStudy } from '../../src/modules/account/help.service';
+import { ClosedIdentityModel, SupportCaseModel } from '../../src/modules/account/models';
+import { wantsMessageEmails } from '../../src/modules/account/settings.service';
 
 /** Participant Stage 7: settings, your data (download, close), help, and reporting a study. */
 const api = request(app);

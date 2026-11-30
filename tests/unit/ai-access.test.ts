@@ -1,6 +1,7 @@
-import { env } from '../../config/env';
-import { ResearcherModel } from '../../modules/user/models/researcher.model';
-import { aiEvaluationAllowed, assertAiEvaluationAllowed } from '../../modules/survey/ai-access';
+import {it, expect} from 'vitest'
+import { env } from '../../src/config/env';
+import { ResearcherModel } from '../../src/modules/user/models/researcher.model';
+import { aiEvaluationAllowed, assertAiEvaluationAllowed } from '../../src/modules/survey/ai-access';
 
 /** AI evaluation is managed: only switched-on workspaces can plan it, unless AI_EVALUATION_SELF_SERVE is on. No database needed. */
 const fakeResearcher = (enabled?: boolean) =>

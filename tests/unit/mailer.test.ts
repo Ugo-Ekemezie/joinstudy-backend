@@ -1,4 +1,6 @@
-import { brandedHtml, textToHtml } from '../../utils/mailer';
+import {it, expect, describe} from 'vitest'
+import { brandedHtml, textToHtml } from '../../src/utils/mailer';
+
 
 describe('email layout', () => {
   it('escapes text-only emails and links web addresses', () => {

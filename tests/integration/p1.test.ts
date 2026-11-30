@@ -1,14 +1,15 @@
+import {it, expect} from 'vitest'
 import request from 'supertest';
 import mongoose from 'mongoose';
-import app from '../../app';
-import { connectDB } from '../../config/database';
-import { env } from '../../config/env';
-import { outbox } from '../../utils/mailer';
-import { ParticipantModel } from '../../modules/user/models/participant.model';
-import { LeadModel } from '../../modules/leads/lead.model';
-import { goLive } from '../../modules/billing/launch.service';
-import { decideReview } from '../../modules/verification/verification.service';
-import { newParticipantExtras } from '../../modules/user/services/account.service';
+import app from '../../src/app';
+import { connectDB } from '../../src/config/database';
+import { env } from '../../src/config/env';
+import { outbox } from '../../src/utils/mailer';
+import { ParticipantModel } from '../../src/modules/user/models/participant.model';
+import { LeadModel } from '../../src/modules/leads/lead.model';
+import { goLive } from '../../src/modules/billing/launch.service';
+import { decideReview } from '../../src/modules/verification/verification.service';
+import { newParticipantExtras } from '../../src/modules/user/services/account.service';
 
 /** Participant Stage 1: join, sign up free, confirm email, then verify once before the first study. */
 const api = request(app);

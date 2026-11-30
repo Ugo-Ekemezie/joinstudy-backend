@@ -1,19 +1,20 @@
+import {it, expect} from 'vitest'
 import request from 'supertest';
 import mongoose from 'mongoose';
 import crypto from 'crypto';
 import http from 'http';
-import app from '../../app';
-import { connectDB } from '../../config/database';
-import { config, env } from '../../config/env';
-import { outbox } from '../../utils/mailer';
-import { signAccessToken } from '../../utils/jwt';
-import { FundingModel } from '../../modules/billing/funding.model';
-import { SurveyModel } from '../../modules/survey/survey.model';
-import { ParticipantModel } from '../../modules/user/models/participant.model';
-import { TransactionModel } from '../../modules/wallet/transaction.model';
-import { PayoutBatchModel } from '../../modules/payouts/quote.model';
-import { nextPayoutAt, runWeeklyPayouts } from '../../modules/payouts/payouts.service';
-import { clearBankCache } from '../../modules/payouts/provider';
+import app from '../../src/app';
+import { connectDB } from '../../src/config/database';
+import { config, env } from '../../src/config/env';
+import { outbox } from '../../src/utils/mailer';
+import { signAccessToken } from '../../src/utils/jwt';
+import { FundingModel } from '../../src/modules/billing/funding.model';
+import { SurveyModel } from '../../src/modules/survey/survey.model';
+import { ParticipantModel } from '../../src/modules/user/models/participant.model';
+import { TransactionModel } from '../../src/modules/wallet/transaction.model';
+import { PayoutBatchModel } from '../../src/modules/payouts/quote.model';
+import { nextPayoutAt, runWeeklyPayouts } from '../../src/modules/payouts/payouts.service';
+import { clearBankCache } from '../../src/modules/payouts/provider';
 
 /**
  * The real Flutterwave and Didit code paths, end to end through the API, against a stand-in server that answers
