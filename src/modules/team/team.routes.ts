@@ -1,3 +1,4 @@
+import { contactResearcher } from '../account/help.service';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../../utils/asyncHandler';
@@ -51,6 +52,13 @@ router.post('/researchers/me/email', ...researcher, ...authLimiter, validate(ema
 router.post('/researchers/email/confirm', ...authLimiter, ok((r) => confirmEmailChange(String(r.body?.token || '')), 'Email changed.'));
 router.post('/researchers/me/password', ...researcher, ...authLimiter, validate(passwordSchema), ok((r) => changePassword(self(r), r.body), 'Password changed.'));
 router.put('/researchers/me/email-prefs', ...researcher, validate(prefsSchema), ok((r) => setEmailPrefs(self(r), r.body), 'Saved.'));
+// Help from the researcher dashboard: a message to the joinStudy team (answered by email).
+const researcherHelpSchema = z.object({
+  topic: z.enum(['account', 'money', 'verification', 'study', 'other']),
+  message: z.string().trim().min(10, 'Tell us a little more (at least 10 characters).').max(4000),
+  surveyId: z.string().optional(),
+});
+router.post('/researchers/me/help', ...researcher, ...authLimiter, validate(researcherHelpSchema), ok((r) => contactResearcher(r.user!.id, r.body), 'Sent. We answer within 1 working day.', 201));
 router.get('/researchers/me/close', ...researcher, ok((r) => closeBlockers(self(r))));
 router.post('/researchers/me/close', ...researcher, ...authLimiter, validate(closeSchema), ok((r) => closeAccount(self(r), r.body), 'Account closed.'));
 

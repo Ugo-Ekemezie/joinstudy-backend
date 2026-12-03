@@ -245,7 +245,16 @@ export async function home(participantId: string) {
     alerts: { email: !!p.receivesUpdates },
     // Refer a friend: the queue (position, country) while waiting.
     waitlist: isWaiting(p) ? await (await import('../referrals/waitlist.service')).waitlistOf(p) : null,
-    money: { currency: money.currency, waiting: money.pending, ready: money.available, minPayout: money.minPayout, automatic: env.PAYOUT_MODE === 'auto' },
+    money: {
+      currency: money.currency,
+      waiting: money.pending,
+      ready: money.available,
+      minPayout: money.minPayout,
+      automatic: env.PAYOUT_MODE === 'auto',
+      // Shown as "about ₦7,750" next to the dollar amounts; payouts are sent in this currency.
+      ...(await (await import('../payouts/payouts.service')).localEstimate(p.country || p.profile?.countryOfResidence || '')),
+      payoutsOpen: config.payoutCountries.includes(p.country || p.profile?.countryOfResidence || ''),
+    },
   };
 }
 

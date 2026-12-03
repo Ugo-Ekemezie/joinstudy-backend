@@ -68,6 +68,20 @@ async function me(participantId: string) {
   return p;
 }
 const countryOf = (p: any) => p.country || p.profile?.countryOfResidence || 'Nigeria';
+/**
+ * Today's rate from US dollars to the person's own currency (naira, cedis, shillings), for "about ₦7,750" next to
+ * dollar amounts. An estimate only: the payout uses the rate on payout day. Null if the rate can't be read now.
+ */
+export async function localEstimate(country: string): Promise<{ localCurrency: string | null; localRate: number | null }> {
+  const localCurrency = LOCAL_CURRENCY[country] || null;
+  if (!localCurrency) return { localCurrency, localRate: null };
+  try {
+    return { localCurrency, localRate: await payoutProvider().rate(localCurrency) };
+  } catch {
+    return { localCurrency, localRate: null };
+  }
+}
+
 /** Whether we pay out to this country yet (PAYOUT_COUNTRIES). */
 export const paysOutTo = (country: string) => config.payoutCountries.includes(country);
 const automatic = () => env.PAYOUT_MODE === 'auto';
@@ -204,7 +218,7 @@ export async function moneyView(participantId: string) {
     automatic: automatic(),
     payoutsOpen: paysOutTo(country),
     country,
-    localCurrency: LOCAL_CURRENCY[country] || null,
+    ...(await localEstimate(country)),
     method: methodView(p),
     holdUntil: p.payoutHoldUntil && p.payoutHoldUntil > new Date() ? p.payoutHoldUntil : null,
     nextPayoutAt: nextPayoutAt(),

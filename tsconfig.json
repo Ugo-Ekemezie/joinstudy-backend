@@ -15,6 +15,7 @@
     "include": ["src/**/*"],
     "ts-node": {
       "files": true
-    }
+    },
+    "exclude": ["node_modules", "dist", "src/tests", "**/*.test.ts"]
     // "include": ["src/**/*.ts", "src/types/**/*.d.ts"]
   }

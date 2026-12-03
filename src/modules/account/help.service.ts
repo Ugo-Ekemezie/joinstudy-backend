@@ -74,6 +74,35 @@ export async function contact(participantId: string, input: { topic: HelpTopic; 
   return { reference: c.reference, answerWithinDays: 2 };
 }
 
+const RESEARCHER_TOPIC_LABELS: Record<HelpTopic, string> = {
+  account: 'Account or team',
+  money: 'Payments, invoices and refunds',
+  verification: 'Organisation verification',
+  study: 'A study',
+  other: 'Something else',
+};
+
+/** A researcher's message from Help in their dashboard. Same references and inbox as participants'. */
+export async function contactResearcher(researcherId: string, input: { topic: HelpTopic; message: string; surveyId?: string }) {
+  const { ResearcherModel } = await import('../user/models/researcher.model');
+  const r: any = await ResearcherModel.findById(researcherId).select('firstName lastName email organizationName');
+  if (!r) throw new AppError('Account not found.', 404);
+  const surveyId = input.surveyId && isValidObjectId(input.surveyId) ? new Types.ObjectId(input.surveyId) : undefined;
+  const c: any = await createCase('help', { researcherId: r._id, topic: input.topic, message: input.message.trim(), surveyId });
+  const study = surveyId ? titleOf(await SurveyModel.findById(surveyId).select('plan.basics.title surveyName')) : null;
+  await sendMail({
+    to: supportInbox(),
+    subject: `${c.reference} · Researcher · ${RESEARCHER_TOPIC_LABELS[input.topic]}${study ? ` · ${study}` : ''}`,
+    text: `From ${r.firstName || ''} ${r.lastName || ''} <${r.email}> (researcher ${r._id}${r.organizationName ? `, ${r.organizationName}` : ''}).\n\n${c.message}\n\nReply to them by email within 1 working day. Close it with: npm run review-reports -- close ${c.reference} "What we did"`,
+  });
+  await sendMail({
+    to: r.email,
+    subject: `We’ve got your message (${c.reference})`,
+    text: `Hi ${r.firstName || ''},\n\nThanks for writing to joinStudy. We answer within 1 working day, by email. Your reference is ${c.reference}.\n\nYou wrote:\n${c.message}`,
+  });
+  return { reference: c.reference, answerWithinDays: 1 };
+}
+
 /** The studies they could report: ones they've seen a page for or started. */
 async function reportable(participantId: string, surveyId: string) {
   if (!isValidObjectId(surveyId)) throw new AppError('Study not found.', 404);

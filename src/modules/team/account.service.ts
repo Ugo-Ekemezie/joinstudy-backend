@@ -8,6 +8,7 @@ import { SurveyModel } from '../survey/survey.model';
 import { FundingModel } from '../billing/funding.model';
 import { creditBalance } from '../billing/launch.service';
 import { MembershipModel } from './membership.model';
+import { SupportCaseModel } from '../account/models';
 import { workspaceName } from './team.service';
 
 /** Stage 9: a researcher's own settings (name, email, password, emails, closing), and the workspace's billing details. */
@@ -94,18 +95,32 @@ export async function setEmailPrefs(selfId: string, prefs: Prefs) {
 }
 
 /** What stops this account from closing: anything still running or holding money in its own workspace. */
+const PAID_DRAFT_STAGES = ['awaiting-payment', 'checking', 'changes-needed', 'ready'];
+const titleOf = (s: any) => s?.plan?.basics?.title || s?.surveyName || 'Untitled study';
+
+/**
+ * What stops an account closing. Nothing of theirs may stay live on joinStudy after they leave, and participants
+ * who already did the work must be paid, so: live studies are closed first (people mid-way get 2 hours to finish),
+ * closed studies finish settling (work reviewed and paid, unused money returned), paid-but-unpublished studies are
+ * cancelled for a refund, and unpaid invoices are cancelled. Unpaid drafts don't block: they're deleted on closing.
+ */
 export async function closeBlockers(selfId: string) {
-  const [live, unsettled, invoices] = await Promise.all([
-    SurveyModel.countDocuments({ userId: selfId, status: 'published' }),
+  const [liveStudies, unsettled, invoices, paidDrafts, drafts] = await Promise.all([
+    SurveyModel.find({ userId: selfId, status: 'published' }).select('plan.basics.title surveyName'),
     SurveyModel.countDocuments({ userId: selfId, status: 'closed', settlement: { $exists: false } }),
     FundingModel.countDocuments({ researcherId: selfId, status: 'pending', method: 'invoice' }),
+    SurveyModel.find({ userId: selfId, status: 'draft', launchStage: { $in: PAID_DRAFT_STAGES } }).select('plan.basics.title surveyName'),
+    SurveyModel.countDocuments({ userId: selfId, status: 'draft', launchStage: { $nin: PAID_DRAFT_STAGES } }),
   ]);
+  const live = liveStudies.length;
   const reasons = [
-    live && `${live} live ${live === 1 ? 'study' : 'studies'}: close ${live === 1 ? 'it' : 'them'} first`,
-    unsettled && `${unsettled} closed ${unsettled === 1 ? 'study' : 'studies'} still settling`,
+    live && `${live} live ${live === 1 ? 'study' : 'studies'}: close ${live === 1 ? 'it' : 'them'} early first (people already taking part get 2 hours to finish)`,
+    unsettled && `${unsettled} closed ${unsettled === 1 ? 'study' : 'studies'} still settling: review the remaining work so participants are paid`,
+    paidDrafts.length && `${paidDrafts.length} paid ${paidDrafts.length === 1 ? 'study' : 'studies'} not yet published: cancel ${paidDrafts.length === 1 ? 'it' : 'them'} for a refund first`,
     invoices && `${invoices} unpaid ${invoices === 1 ? 'invoice' : 'invoices'}: cancel ${invoices === 1 ? 'it' : 'them'} first`,
   ].filter(Boolean) as string[];
-  return { canClose: reasons.length === 0, reasons, credit: await creditBalance(selfId) };
+  const studies = [...liveStudies, ...paidDrafts].map((s: any) => ({ id: String(s._id), title: titleOf(s) }));
+  return { canClose: reasons.length === 0, reasons, studies, draftsToDelete: drafts, credit: await creditBalance(selfId) };
 }
 
 /**
@@ -121,9 +136,13 @@ export async function closeAccount(selfId: string, input: { password?: string; c
   const oldEmail = r.email;
   if (b.credit > 0) await sendMail({ to: env.REVIEW_INBOX || env.LEADS_INBOX || 'hello@joinstudy.io', subject: 'Credit to refund for a closed account', text: `${oldEmail} (${selfId}) closed their account with ${env.DEFAULT_CURRENCY} ${b.credit.toFixed(2)} credit. Refund it.` });
   await MembershipModel.updateMany({ $or: [{ researcherId: selfId }, { workspaceId: selfId }], status: { $in: ['invited', 'active'] } }, { $set: { status: 'removed' } });
+  // Unpaid drafts go with the account (nothing was paid or collected for them).
+  await SurveyModel.deleteMany({ userId: selfId, status: 'draft', launchStage: { $nin: PAID_DRAFT_STAGES } });
+  // Help messages are personal: the reference stays for our records, the text goes.
+  await SupportCaseModel.updateMany({ researcherId: selfId }, { $set: { message: '' } });
   r.set({ email: `closed+${selfId}@joinstudy.invalid`, firstName: 'Closed', lastName: 'account', password: undefined, googleId: undefined, closedAt: new Date(), passwordChangedAt: new Date(), pendingEmail: undefined, billingDetails: undefined });
   await r.save({ validateBeforeSave: false });
-  await sendMail({ to: oldEmail, subject: 'Your joinStudy account is closed', text: `Your account is closed and you've been signed out.${b.credit > 0 ? ' We’ll refund your unused credit within 14 days.' : ''} Your study statements are kept for 7 years for finance records. Questions: hello@joinstudy.io` });
+  await sendMail({ to: oldEmail, subject: 'Your joinStudy account is closed', text: `Your account is closed and you've been signed out. Your name, email and drafts are deleted, and none of your studies is live.${b.credit > 0 ? ' We’ll refund your unused credit within 14 days.' : ''} Statements of finished studies are kept for 7 years for finance records, without your name. Questions: hello@joinstudy.io` });
   return { closed: true };
 }
 

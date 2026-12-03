@@ -35,7 +35,9 @@ const supportCaseSchema = new Schema(
   {
     kind: { type: String, enum: ['help', 'report'], required: true, index: true },
     reference: { type: String, required: true, unique: true },
-    participantId: { type: Types.ObjectId, ref: 'Participant', required: true, index: true },
+    // Who wrote: a participant, or (Help from the researcher dashboard) a researcher.
+    participantId: { type: Types.ObjectId, ref: 'Participant', index: true },
+    researcherId: { type: Types.ObjectId, ref: 'Researcher', index: true },
     topic: { type: String, enum: HELP_TOPICS },
     surveyId: { type: Types.ObjectId, ref: 'Survey', index: true },
     reason: { type: String, enum: REPORT_REASONS },

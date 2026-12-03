@@ -4,6 +4,25 @@ import { matchesHash, randomOtp, sha256 } from '../../../utils/hash';
 import { emails, sendMail } from '../../../utils/mailer';
 import { isAcademicDomain } from '../../../utils/academic';
 import { ResearcherModel } from '../models/researcher.model';
+import { env } from '../../../config/env';
+
+/** A person needs to check this organisation: tell the team straight away (it used to wait for someone to look). */
+async function askForReview(user: any, how: string) {
+  await sendMail({
+    to: env.REVIEW_INBOX || env.LEADS_INBOX,
+    subject: `Organisation to verify: ${user.organizationName || 'unnamed'} (${user.organizationType})`,
+    text: [
+      `${user.firstName || ''} ${user.lastName || ''} <${user.email}>, ${user.role || 'role not given'}, ${user.country || ''}`,
+      `Organisation: ${user.organizationName} (${user.organizationType})`,
+      how,
+      '',
+      'Check that the organisation is real and this person belongs to it (staff or student page, the email domain, a search). Then:',
+      `  npm run review-verification -- verified ${user.email}`,
+      `  npm run review-verification -- rejected ${user.email} "why"`,
+      'Answer within 1 working day; they see "Verification in progress" until then.',
+    ].join('\n'),
+  });
+}
 import { VERIFIABLE_ORG_TYPES } from '../user.validation';
 
 /**
@@ -105,6 +124,7 @@ export async function confirmWorkEmail(id: string, code: string) {
   if (isAcademicDomain(email)) markVerified(user, 'work-email', email);
   else user.set('institutionVerification', { status: 'pending', method: 'work-email', email, requestedAt: new Date() });
   await user.save();
+  if (status(user) === 'pending') await askForReview(user, `Confirmed work email (code entered): ${email}. The domain isn't on the academic list.`);
   return { user: user.toJSON(), status: status(user) };
 }
 
@@ -115,6 +135,7 @@ export async function submitStaffLink(id: string, url: string) {
   if (status(user) === 'verified') return { user: user.toJSON(), status: 'verified' };
   user.set('institutionVerification', { status: 'pending', method: 'link', url, email: user.institutionVerification?.email, requestedAt: new Date() });
   await user.save();
+  await askForReview(user, `Staff or student page to check: ${url}`);
   return { user: user.toJSON(), status: 'pending' };
 }
 
@@ -126,6 +147,15 @@ export async function reviewVerification(email: string, decision: 'verified' | '
   user.set('institutionVerification.note', note);
   if (decision === 'verified') user.set('institutionVerification.verifiedAt', new Date());
   await user.save();
+  // Tell them either way, so nobody waits on "Verification in progress" without knowing.
+  await sendMail({
+    to: user.email,
+    subject: decision === 'verified' ? `${user.organizationName || 'Your organisation'} is verified on joinStudy` : 'About your organisation verification',
+    text:
+      decision === 'verified'
+        ? `Hi ${user.firstName || ''},\n\n${user.organizationName || 'Your organisation'} is verified. The academic fee now applies to your studies.\n\njoinStudy`
+        : `Hi ${user.firstName || ''},\n\nWe couldn't verify ${user.organizationName || 'your organisation'}${note ? `: ${note}` : '.'} You can still run studies at the standard fee. Reply to this email to send another staff page or work email.\n\njoinStudy`,
+  });
   return user.toJSON();
 }
 
