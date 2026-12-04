@@ -1,6 +1,6 @@
 /**
  * Participant Stage 5: joinStudy's decision on a question a researcher didn't answer (or a participant still disputes),
- * until there's an admin screen.
+ * The admin dashboard (/admin) does the same; this is the command-line fallback.
  *
  *   npm run review-appeal -- list
  *   npm run review-appeal -- overturn <attemptId> "What we found"   (approves it and charges the study)

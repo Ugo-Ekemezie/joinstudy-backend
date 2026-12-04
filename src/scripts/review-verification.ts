@@ -1,5 +1,5 @@
 /**
- * Review a pending institution verification until there is an admin screen.
+ * Review a pending institution verification. The admin dashboard (/admin) does the same; this is the command-line fallback.
  *
  *   npm run review-verification -- list
  *   npm run review-verification -- ada@ngo.org verified

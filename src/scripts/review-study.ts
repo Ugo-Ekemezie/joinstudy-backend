@@ -1,5 +1,5 @@
 /**
- * The team's side of Stage 5 until there's an admin screen.
+ * The team's side of Stage 5. The admin dashboard (/admin) does the same; this is the command-line fallback.
  *
  *   npm run review-study -- list
  *   npm run review-study -- approve <studyId>                        (then the researcher clicks "Publish now")

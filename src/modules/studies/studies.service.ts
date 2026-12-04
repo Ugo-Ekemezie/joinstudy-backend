@@ -79,15 +79,20 @@ const verificationOf = (participant: any) => {
   };
 };
 
+/** A verified organisation shows its official name (from the email domain) and a "Verified" badge on study cards and pages. */
+const isVerified = (r: any) => r.institutionVerification?.status === 'verified';
+const verifiedOrg = (r: any) => ({ organization: (isVerified(r) && r.institutionVerification?.organization) || r.organizationName || r.companyName || '' });
+const verifiedBadge = (r: any) => (isVerified(r) ? [r.organizationType === 'university' ? 'verified-university' : 'verified-organisation'] : []);
+
 async function researchersOf(surveys: any[]) {
   const ids = [...new Set(surveys.map((s) => String(s.userId)))];
-  const people = ids.length ? await ResearcherModel.find({ _id: { $in: ids } }).select('firstName lastName organizationName companyName email') : [];
+  const people = ids.length ? await ResearcherModel.find({ _id: { $in: ids } }).select('firstName lastName organizationName organizationType companyName email institutionVerification') : [];
   // Refer a friend: "Founding lab" and "Trusted researcher" on study cards and pages.
   const badges = await researcherBadges(people as any[]);
   return new Map(
     people.map((r: any) => [
       String(r._id),
-      { name: `${r.firstName || ''} ${r.lastName || ''}`.trim(), organization: r.organizationName || r.companyName || '', badges: badges.get(String(r._id)) || [] },
+      { name: `${r.firstName || ''} ${r.lastName || ''}`.trim(), ...verifiedOrg(r), badges: [...verifiedBadge(r), ...(badges.get(String(r._id)) || [])] },
     ])
   );
 }

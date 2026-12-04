@@ -327,7 +327,7 @@ async function startReview(s: any, why: string) {
   await sendMail({
     to: reviewInbox(),
     subject: `Study to review: ${s.plan?.basics?.title || s.surveyName}`,
-    text: `${why}\nStudy ${s._id}\n${failed.length ? `Automatic checks flagged:\n- ${failed.join('\n- ')}` : 'Automatic checks passed.'}\n\nApprove: npm run review-study -- approve ${s._id}\nAsk for changes: npm run review-study -- changes ${s._id} "what to change"`,
+    text: `${why}\nStudy ${s._id}\n${failed.length ? `Automatic checks flagged:\n- ${failed.join('\n- ')}` : 'Automatic checks passed.'}\n\nDecide in the admin dashboard: ${env.FRONTEND_URL.replace(/\/$/, '')}/admin/studies`,
   });
 }
 

@@ -174,6 +174,11 @@ export const profileSchema = z
   });
 
 export const workEmailSchema = z.object({ email });
+export const academicRoleSchema = z.object({
+  academicRole: z.enum(['staff', 'student'], { message: 'Choose staff or student.' }),
+  supervisorName: z.string().trim().max(120).optional(),
+  supervisorEmail: z.union([z.literal(''), z.string().trim().email('Enter your supervisor’s email.')]).optional(),
+});
 export const workEmailCodeSchema = z.object({ code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code.') });
 export const staffLinkSchema = z.object({
   url: z

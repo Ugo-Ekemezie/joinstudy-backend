@@ -17,7 +17,7 @@ import { dashboardStats } from '../../survey/survey.controller';
 import { asyncHandler } from '../../../utils/asyncHandler';
 import { apiSuccessResponse } from '../../../utils/apiResponse';
 import * as setup from '../services/setup.service';
-import { profileSchema, staffLinkSchema, workEmailCodeSchema, workEmailSchema } from '../user.validation';
+import { academicRoleSchema, profileSchema, staffLinkSchema, workEmailCodeSchema, workEmailSchema } from '../user.validation';
 import { researcherWallet } from '../../wallet/wallet.controller';
 import { foundingLab, homeSummary } from '../services/home.service';
 import { foundingLabSchema } from '../user.validation';
@@ -43,17 +43,21 @@ router.put('/me/profile', ...researcherOnly, validate(profileSchema), asyncHandl
   const data = await setup.saveProfile(req.user.id, req.body);
   apiSuccessResponse(res, 'Saved.', data);
 }));
+router.put('/me/verification/role', ...researcherOnly, validate(academicRoleSchema), asyncHandler(async (req: any, res: any) => {
+  const data = await setup.setAcademicRole(req.user.id, req.body);
+  apiSuccessResponse(res, data.status === 'verified' ? "You're verified." : 'Saved.', data);
+}));
 router.post('/me/verification/email', ...researcherOnly, authLimiter, validate(workEmailSchema), asyncHandler(async (req: any, res: any) => {
   const data = await setup.startWorkEmail(req.user.id, req.body.email);
   apiSuccessResponse(res, data.alreadyVerified ? "You're already verified." : `We've sent a 6-digit code to ${req.body.email}.`, data);
 }));
 router.post('/me/verification/email/confirm', ...researcherOnly, authLimiter, validate(workEmailCodeSchema), asyncHandler(async (req: any, res: any) => {
   const data = await setup.confirmWorkEmail(req.user.id, req.body.code);
-  apiSuccessResponse(res, data.status === 'verified' ? "You're verified." : "Email confirmed. We'll check your organisation within 2 working days.", data);
+  apiSuccessResponse(res, data.status === 'verified' ? "You're verified." : "Email confirmed. We'll check your organisation within 1 working day.", data);
 }));
 router.post('/me/verification/link', ...researcherOnly, validate(staffLinkSchema), asyncHandler(async (req: any, res: any) => {
   const data = await setup.submitStaffLink(req.user.id, req.body.url);
-  apiSuccessResponse(res, "Sent for review. We'll email you within 2 working days.", data);
+  apiSuccessResponse(res, "Sent for review. We'll email you within 1 working day.", data);
 }));
 // Stage 3: the researcher home and the founding-lab card
 router.get('/me/home', ...researcherOnly, asyncHandler(async (req: any, res: any) => {

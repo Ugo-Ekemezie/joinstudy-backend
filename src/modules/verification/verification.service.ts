@@ -114,7 +114,7 @@ async function toReview(p: any, note: string) {
   p.verification.reviewNote = note;
   p.markModified('verification');
   await p.save();
-  await sendMail({ to: env.REVIEW_INBOX || env.LEADS_INBOX, subject: 'Participant verification to review', text: `${p.email} (${p._id}): ${note}\nSee the session in the Didit console, then decide with: npm run review-participant -- approve|reject|duplicate ${p.email}` });
+  await sendMail({ to: env.REVIEW_INBOX || env.LEADS_INBOX, subject: 'Participant verification to review', text: `${p.email} (${p._id}): ${note}\nSee the session in the Didit console, then decide in the admin dashboard: ${env.FRONTEND_URL.replace(/\/$/, '')}/admin/participants` });
 }
 
 const tokens = (s: string | null | undefined) => String(s || '').toUpperCase().replace(/[^A-Z\s'-]/g, ' ').split(/[\s'-]+/).filter((t) => t.length > 1);

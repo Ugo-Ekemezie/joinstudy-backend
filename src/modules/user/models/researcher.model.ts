@@ -37,6 +37,16 @@ const researcherSchema = new Schema(
       requestedAt: Date,
       verifiedAt: Date,
       note: String,
+      // Who checked it: "automatic" (the email domain matched the organisation) or the admin's email.
+      decidedBy: String,
+      // The official name of the university the email domain belongs to; participants see this on the badge.
+      organization: String,
+      // Staff (faculty, researchers) or a student. Students name a supervisor at the same university.
+      academicRole: { type: String, enum: ['staff', 'student'] },
+      supervisorName: { type: String, trim: true },
+      supervisorEmail: { type: String, lowercase: true, trim: true },
+      // Why a person has to look (for the admin screen): "Domain belongs to X, but they named Y", etc.
+      reviewHint: String,
     },
     // Stage 9: account settings
     emailPrefs: {

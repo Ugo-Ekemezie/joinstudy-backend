@@ -5,11 +5,12 @@
   "main": "dist/server.js",
   "scripts": {
     "dev": "nodemon --watch src --exec ts-node src/server.ts",
-    "build": "tsc",
+    "build": "tsc && node -e \"require('fs').cpSync('src/data','dist/data',{recursive:true})\"",
     "start": "node dist/server.js",
     "test": "jest --runInBand",
     "test:unit": "jest src/tests/unit",
     "review-verification": "ts-node src/scripts/review-verification.ts",
+    "update-universities": "ts-node src/scripts/update-universities.ts",
     "review-study": "ts-node src/scripts/review-study.ts",
     "founding-lab": "ts-node src/scripts/founding-lab.ts",
     "review-participant": "ts-node src/scripts/review-participant.ts",

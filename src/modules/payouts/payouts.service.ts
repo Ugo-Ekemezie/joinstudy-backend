@@ -566,7 +566,7 @@ export async function runWeeklyPayouts(now = new Date()) {
         `${count ? `${count} were sent. ` : ''}Flutterwave said: ${message}`,
         'We try the rest again every 30 minutes. If the balance is low, top it up in the Flutterwave dashboard.',
         unsure.length
-          ? `\nWe can't tell whether these went out (no answer from Flutterwave). Look each one up in Flutterwave → Transfers, then run\n  npm run payout-unstick -- sent|requeue|fail <reference>\n${unsure.join('\n')}`
+          ? `\nWe can't tell whether these went out (no answer from Flutterwave). Look each one up in Flutterwave → Transfers, then decide in the admin dashboard: ${env.FRONTEND_URL.replace(/\/$/, '')}/admin/payouts\n${unsure.join('\n')}`
           : '',
       ].join('\n'),
     });

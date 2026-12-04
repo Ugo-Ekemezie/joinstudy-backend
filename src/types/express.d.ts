@@ -16,6 +16,8 @@ declare global {
         at?: number; 
         role?: 'owner' | 'admin' | 'researcher' | 'viewer' 
       };
+      /** Signed in to the admin dashboard (the joinStudy team), by email code. */
+      admin?: { email: string };
     }
   }
 }

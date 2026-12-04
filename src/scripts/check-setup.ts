@@ -82,9 +82,18 @@ function money() {
   for (const x of p) bad(x);
 }
 
+function team() {
+  console.log('\nAdmin dashboard and sign-ins:');
+  if (!config.adminEmails.length) bad('ADMIN_EMAILS is empty: nobody can sign in to the admin dashboard (joinstudy.io/admin).');
+  else ok(`Admin dashboard: ${config.adminEmails.length} email(s) can sign in.`);
+  if (!env.LINKEDIN_CLIENT_ID) note('LINKEDIN_CLIENT_ID is empty: "Connect LinkedIn" and LinkedIn-only studies are hidden until it is set.');
+  else ok('LinkedIn sign-in is set up.');
+}
+
 async function main() {
   console.log(`joinStudy setup check (${env.NODE_ENV})`);
   money();
+  team();
   await didit().catch((e) => bad(`Couldn't reach Didit: ${e?.message || e}`));
   await flutterwave().catch((e) => bad(`Couldn't reach Flutterwave: ${e?.message || e}`));
   console.log(problems ? `\n${problems} thing(s) to fix.` : '\nAll good.');

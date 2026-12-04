@@ -74,7 +74,7 @@ export async function contact(participantId: string, input: { topic: HelpTopic; 
   return { reference: c.reference, answerWithinDays: 2 };
 }
 
-const RESEARCHER_TOPIC_LABELS: Record<HelpTopic, string> = {
+export const RESEARCHER_TOPIC_LABELS: Record<HelpTopic, string> = {
   account: 'Account or team',
   money: 'Payments, invoices and refunds',
   verification: 'Organisation verification',

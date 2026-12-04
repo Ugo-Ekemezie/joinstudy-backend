@@ -52,7 +52,7 @@ function view(p: any) {
     complete: Boolean(p.isCompleteProfile),
     locked: isVerified(p),
     verification: p.verification?.status || 'none',
-    linkedin: { connected: Boolean(p.linkedin?.connectedAt), connectedAt: p.linkedin?.connectedAt || null, nameMatches: p.linkedin?.nameMatches ?? null, testMode: !env.LINKEDIN_CLIENT_ID },
+    linkedin: { connected: Boolean(p.linkedin?.connectedAt), connectedAt: p.linkedin?.connectedAt || null, nameMatches: p.linkedin?.nameMatches ?? null, testMode: !env.LINKEDIN_CLIENT_ID, available: Boolean(env.LINKEDIN_CLIENT_ID) || env.NODE_ENV !== 'production' },
     options: optionsFor(country),
   };
 }

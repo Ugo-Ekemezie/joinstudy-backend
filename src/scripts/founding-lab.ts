@@ -1,5 +1,5 @@
 /**
- * Founding labs, until there's an admin screen. An accepted lab shows the "Founding lab" badge on its studies.
+ * Founding labs. The admin dashboard (/admin) does the same; this is the command-line fallback. An accepted lab shows the "Founding lab" badge on its studies.
  *
  *   npm run founding-lab -- list
  *   npm run founding-lab -- accept <email>

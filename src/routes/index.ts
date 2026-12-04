@@ -11,6 +11,7 @@ import runRoutes from '../modules/run/run.routes';
 import reviewRoutes from '../modules/review/review.routes';
 import finishRoutes from '../modules/finish/finish.routes';
 import teamRoutes from '../modules/team/team.routes';
+import adminRoutes from '../modules/admin/admin.routes';
 import { COUNTRY_LANGUAGES, REGIONS } from '../modules/user/profile.options';
 import { participantReferralRoutes, publicReferralRoutes, researcherReferralRoutes } from '../modules/referrals/referral.routes';
 
@@ -30,11 +31,15 @@ router.get('/participant-options', (_req, res) =>
       regions: Object.fromEntries(config.participantCountries.map((c) => [c, REGIONS[c] || { label: 'Region', list: [] }])),
       languages: Object.fromEntries(config.participantCountries.map((c) => [c, COUNTRY_LANGUAGES[c] || []])),
       genders: [{ value: 'female', label: 'Female' }, { value: 'male', label: 'Male' }],
+      // "Only people who've connected LinkedIn" is offered only once LinkedIn sign-in is set up.
+      linkedinAvailable: Boolean(env.LINKEDIN_CLIENT_ID) || env.NODE_ENV !== 'production',
     },
   })
 );
 router.get('/health', (_req, res) => res.json({ success: true, message: 'ok', data: { time: new Date().toISOString() } }));
 router.use('/auth', authRoutes);
+// The team's admin dashboard: its own sign-in, before the routers that check participant and researcher tokens.
+router.use('/admin', adminRoutes);
 // Stage 6 (live studies, bookings, messages): before the older routers so its paths win.
 router.use('/', runRoutes);
 router.use('/', reviewRoutes); // Stage 7

@@ -97,6 +97,8 @@ const envSchema = z.object({
   // Invoices and study reviews
   INVOICE_BANK_DETAILS: z.string().optional(),
   REVIEW_INBOX: z.string().optional(),
+  // The admin dashboard (/admin): who can sign in, comma-separated. Empty = nobody.
+  ADMIN_EMAILS: z.string().optional(),
   REVIEW_BEFORE_PUBLISH: bool(false),
 
   // Participant Stage 7 - Support
@@ -159,6 +161,7 @@ export function hourlyPay(
 }
 
 export const config = {
+  adminEmails: (env.ADMIN_EMAILS || '').split(',').map((e) => e.trim().toLowerCase()).filter(Boolean),
   refreshSecret: env.JWT_REFRESH_SECRET || `${env.JWT_SECRET}.refresh`,
 
   platformFeeRate: Number(env.PLATFORM_FEE_RATE),

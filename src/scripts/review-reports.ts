@@ -1,5 +1,5 @@
 /**
- * Participant Stage 7: messages from Help and reports about studies, until there's an admin screen.
+ * Participant Stage 7: messages from Help and reports about studies. The admin dashboard (/admin) does the same; this is the command-line fallback.
  *
  *   npm run review-reports -- list
  *   npm run review-reports -- close <JS-HP-… or JS-RP-…> "What we did"
