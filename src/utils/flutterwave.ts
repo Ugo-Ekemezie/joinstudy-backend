@@ -27,6 +27,7 @@ export async function flw<T = any>(path: string, init: { method?: 'GET' | 'POST'
   } catch {
     body = null;
   }
+
   if (!res.ok || body?.status !== 'success') {
     const message = body?.message || `Flutterwave answered ${res.status}`;
     logger.warn({ path, status: res.status, message }, 'Flutterwave said no');

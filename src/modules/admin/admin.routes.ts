@@ -6,6 +6,8 @@ import { authLimiter } from '../../middlewares/rateLimiter.middleware';
 import { validate } from '../../middlewares/validate';
 import { adminAuth, requestCode, verifyCode } from './admin.auth';
 import * as a from './admin.service';
+import { metrics } from './metrics.service';
+import { findPeople, type PeopleType } from './people.service';
 
 /** The admin dashboard API (/api/admin). Sign in by email code; every other route needs an admin session. */
 const router = Router();
@@ -20,6 +22,10 @@ router.use(adminAuth);
 router.get('/me', ok(async (r) => ({ email: who(r) })));
 router.get('/overview', ok(() => a.overview()));
 router.get('/activity', ok(() => a.activity()));
+// Metrics: ?from=2026-11-01&to=2026-12-01 (to is exclusive). No dates = all time.
+const day = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00Z`) : undefined);
+router.get('/people', ok((r) => findPeople(String(r.query.q || ''), (['participant', 'researcher'].includes(String(r.query.type)) ? r.query.type : 'all') as PeopleType)));
+router.get('/metrics', ok((r) => metrics({ from: day(r.query.from), to: day(r.query.to) })));
 
 router.get('/organisations', ok(() => a.organisations()));
 router.post('/organisations/:id', validate(z.object({ decision: z.enum(['verified', 'rejected']), note })), ok((r) => a.decideOrganisation(who(r), r.params.id, r.body.decision, r.body.note), 'Done. The researcher has been emailed.'));

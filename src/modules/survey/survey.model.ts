@@ -1,5 +1,6 @@
 import { Schema, model, Types } from 'mongoose';
 import { env } from '../../config/env';
+import { trackMilestones } from '../../utils/analytics';
 
 const withId = (idKey: string) => ({
   virtuals: false,
@@ -79,6 +80,15 @@ const surveySchema = new Schema(
   { timestamps: true, toJSON: withId('surveyId') }
 );
 
+// Product analytics: a study's life, recorded for the researcher (workspace) who owns it (see utils/analytics.ts).
+const studyProps = (d: any) => ({ study_id: String(d._id), method: d.method, countries: d.plan?.audience?.countries, places: d.plan?.pay?.places, pay_per_person: d.plan?.pay?.perPerson, minutes: d.plan?.setup?.minutes });
+trackMilestones(surveySchema, (d) => d.userId, [
+  { event: 'study created', created: true, props: (d) => ({ study_id: String(d._id), method: d.method }) },
+  { event: 'study sent for review', path: 'launchStage', to: ['checking'], props: studyProps },
+  { event: 'study published', path: 'status', to: ['published'], props: studyProps },
+  { event: 'study closed', path: 'status', to: ['closed'], props: (d) => ({ ...studyProps(d), closed_reason: d.closedReason, days_live: d.publishedAt ? Math.round(((Date.now() - new Date(d.publishedAt).getTime()) / 86400e3) * 10) / 10 : undefined }) },
+]);
+
 export const SurveyModel = model('Survey', surveySchema);
 
 const surveyActionSchema = new Schema(
@@ -132,5 +142,16 @@ const surveyActionSchema = new Schema(
   { timestamps: true, toJSON: withId('surveyActionId') }
 );
 surveyActionSchema.index({ surveyId: 1, participantId: 1 }, { unique: true });
+
+// Product analytics: one participant's take on one study (see utils/analytics.ts).
+const takeProps = (d: any) => ({ study_id: String(d.surveyId), finished_by: d.finishedBy, minutes_taken: d.timeSpent ? Math.round(d.timeSpent / 6) / 10 : undefined, amount: d.amount });
+trackMilestones(surveyActionSchema, (d) => d.participantId, [
+  { event: 'study started', created: true, props: (d) => ({ study_id: String(d.surveyId) }) },
+  { event: 'study finished', path: 'status', to: ['submitted'], props: takeProps },
+  { event: 'study left', path: 'status', to: ['left', 'timed-out', 'no-show'], props: (d) => ({ study_id: String(d.surveyId), outcome: d.status, reason: d.leftReason }) },
+  { event: 'screened out', path: 'status', to: ['screened-out'], props: (d) => ({ study_id: String(d.surveyId) }) },
+  { event: 'work approved', path: 'status', to: ['approved'], props: (d) => ({ ...takeProps(d), by: d.review?.by }) },
+  { event: 'work declined', path: 'status', to: ['rejected'], props: (d) => ({ ...takeProps(d), reason: d.review?.reason }) },
+]);
 
 export const SurveyActionModel = model('SurveyAction', surveyActionSchema);

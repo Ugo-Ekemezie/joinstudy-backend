@@ -16,7 +16,7 @@ import { z } from 'zod';
 import studiesRoutes from '../../studies/studies.routes';
 import { stopAlertsByLink } from '../../studies/studies.service';
 import accountRoutes, { publicAccountRoutes } from '../../account/account.routes';
-import { changeUnconfirmedEmailSchema, completeProfileSchema, loginSchema, participantWaitlistSchema, registerParticipantSchema, resendVerificationSchema, resetPasswordSchema, sendOtpSchema, unifiedGoogleSchema, verifyOtpSchema } from '../user.validation';
+import { heardFromSchema, changeUnconfirmedEmailSchema, completeProfileSchema, loginSchema, participantWaitlistSchema, registerParticipantSchema, resendVerificationSchema, resetPasswordSchema, sendOtpSchema, unifiedGoogleSchema, verifyOtpSchema } from '../user.validation';
 
 const router = Router();
 const participantOnly = [authMiddleware, requireRole('participant')];
@@ -41,7 +41,7 @@ router.get('/auth/verify-email', c.verifyEmail);
 router.post('/auth/resend-verification', authLimiter, validate(resendVerificationSchema), c.resendVerification);
 // Older clients call this path; a NEW participant account still needs the country and agreement (canvas 1.2).
 router.post('/auth/google-auth', authLimiter, validate(unifiedGoogleSchema), asyncHandler(async (req: Request, res: Response) => {
-  const data = await account.google(req.body.token, { accountType: 'participant', intent: 'participant', country: req.body.country, agree: req.body.agree, ref: req.body.ref });
+  const data = await account.google(req.body.token, { accountType: 'participant', intent: 'participant', country: req.body.country, agree: req.body.agree, ref: req.body.ref, heardFrom: req.body.heardFrom, acquisition: req.body.acquisition });
   apiSuccessResponse(res, 'Signed in with Google.', data);
 }));
 // Works for researchers too: the frontend uses this one path for every account type.
@@ -52,6 +52,15 @@ router.post('/auth/reset-password', authLimiter, validate(resetPasswordSchema), 
 router.post('/auth/complete-profile', ...participantOnly, validate(completeProfileSchema), completeProfile);
 
 router.get('/me', ...participantOnly, c.me);
+// "How did you hear about joinStudy?": asked once of people who signed up before signup asked it.
+router.put('/me/heard-from', ...participantOnly, validate(heardFromSchema), asyncHandler(async (req: Request, res: Response) => {
+  const { ParticipantModel } = await import('../models/participant.model');
+  const p: any = await ParticipantModel.findById(req.user!.id);
+  if (!p) throw new AppError('Account not found.', 404);
+  p.heardFrom = req.body.heardFrom;
+  await p.save();
+  apiSuccessResponse(res, 'Thanks!', { heardFrom: p.heardFrom });
+}));
 router.use('/me/verification', ...participantOnly, verificationRoutes);
 
 // Participant Stage 2: the "About you" profile and the optional LinkedIn link (canvas 2.1–2.5).

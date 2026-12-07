@@ -1,5 +1,6 @@
 import { Schema, model, InferSchemaType } from 'mongoose';
 import { accountFields, hideSecrets } from './account.fields';
+import { signupProps, trackMilestones } from '../../../utils/analytics';
 
 /**
  * Participant Stage 2: the "About you" profile (canvas 2.1–2.3). Only what matching uses.
@@ -67,6 +68,8 @@ const participantSchema = new Schema(
     country: { type: String, trim: true },
     // When they ticked "I'm 18 or older, and I agree to the Participant Terms and Privacy Policy".
     agreedTermsAt: Date,
+    // "How did you hear about joinStudy?" (at signup, or asked once afterwards).
+    heardFrom: { type: String, trim: true },
     verification: { type: verificationSchema, default: () => ({}) },
     // Participant Stage 2: LinkedIn connected (optional). Only LinkedIn's account id, so one LinkedIn
     // can't be used on two accounts, and whether its name matches ours. Not the profile itself.
@@ -134,6 +137,18 @@ participantSchema.index({ 'linkedin.sub': 1 }, { sparse: true });
 participantSchema.index({ 'payout.accountHash': 1 }, { unique: true, sparse: true });
 
 hideSecrets(participantSchema);
+
+// Product analytics: the participant journey, recorded as it happens (see utils/analytics.ts).
+trackMilestones(participantSchema, (d) => d._id, [
+  { event: 'signed up', created: true, props: (d) => signupProps(d, 'participant'), set: (d) => ({ ...signupProps(d, 'participant'), signed_up_at: new Date().toISOString() }) },
+  { event: 'email confirmed', path: 'isVerified', props: () => ({ user_type: 'participant' }) },
+  { event: 'profile completed', path: 'isCompleteProfile', props: () => ({ user_type: 'participant' }) },
+  { event: 'identity verified', path: 'verification.status', to: ['verified'], props: (d) => ({ method: d.verification?.method, country: d.country }), set: () => ({ identity_verified: true }) },
+  { event: 'identity check needs review', path: 'verification.status', to: ['review'], props: (d) => ({ method: d.verification?.method }) },
+  { event: 'identity check refused', path: 'verification.status', to: ['rejected', 'duplicate'], props: (d) => ({ outcome: d.verification?.status, method: d.verification?.method }) },
+  { event: 'heard from answered', path: 'heardFrom', props: (d) => ({ heard_from: d.heardFrom }), set: (d) => ({ heard_from: d.heardFrom }) },
+  { event: 'account closed', path: 'closedAt', props: () => ({ user_type: 'participant' }) },
+]);
 
 export type Participant = InferSchemaType<typeof participantSchema>;
 export const ParticipantModel = model('Participant', participantSchema);

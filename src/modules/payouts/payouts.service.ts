@@ -1,3 +1,4 @@
+import { track } from '../../utils/analytics';
 import crypto from 'crypto';
 import { isValidObjectId, Types } from 'mongoose';
 import AppError from '../../error-helpers/appError';
@@ -387,6 +388,7 @@ async function failed(t: any, reason: string) {
     { $set: { status: 'failed', 'payout.failedAt': new Date(), 'payout.failReason': reason } }
   );
   if (!done.modifiedCount) return;
+  track(t.ownerId, 'payout failed', { amount: t.amount, currency: t.currency, local_currency: t.payout?.localCurrency });
   const p: any = await ParticipantModel.findById(t.ownerId).select('email');
   await sendMail({
     to: p?.email,
@@ -398,6 +400,7 @@ async function failed(t: any, reason: string) {
 async function sent(t: any) {
   const done = await TransactionModel.updateOne({ _id: t._id, status: 'processing' }, { $set: { status: 'paid', 'payout.sentAt': new Date() } });
   if (!done.modifiedCount) return false;
+  track(t.ownerId, 'payout sent', { amount: t.amount, currency: t.currency, local_amount: t.payout?.localAmount, local_currency: t.payout?.localCurrency });
   const p: any = await ParticipantModel.findById(t.ownerId).select('email');
   await sendMail({ to: p?.email, subject: `${money(t.payout.localAmount, t.payout.localCurrency)} sent`, text: `Your payout (${t.payout.reference}) was sent to ${t.payout.institution || 'your account'} ending ${t.payout.last4}. If it doesn't show within a day, contact us with the reference.` });
   return true;

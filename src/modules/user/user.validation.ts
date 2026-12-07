@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { acquisitionSchema } from '../../utils/attribution';
 import { config } from '../../config/env';
 
 const email = z.string().trim().email('Enter a valid email address.');
@@ -25,6 +26,8 @@ export const registerParticipantSchema = z
     receivesUpdates: z.boolean().optional(),
     turnstileToken: z.string().max(4096).optional(),
     ref: z.string().trim().max(20).optional(), // Refer a friend: the invite code from /r/:code
+    heardFrom: z.string().trim().max(80).optional(), // "How did you hear about joinStudy?" (optional)
+    acquisition: acquisitionSchema, // where they came from (first touch); see utils/attribution.ts
   })
   .transform(({ agree: _a, turnstileToken: _t, ...rest }) => ({ ...rest, agreedTermsAt: new Date() }));
 
@@ -62,6 +65,7 @@ export const registerResearcherSchema = z
     organizationType: z.string().trim().max(80).optional(),
     country: z.string().trim().max(80).optional(),
     ref: z.string().trim().max(20).optional(), // Refer a friend: the invite code from /r/:code
+    acquisition: acquisitionSchema, // where they came from (first touch); see utils/attribution.ts
   })
   .transform((v, ctx) => {
     let first = v.firstName ?? '';
@@ -103,7 +107,12 @@ export const unifiedGoogleSchema = z.object({
   country: z.string().trim().max(80).optional(),
   agree: z.boolean().optional(),
   ref: z.string().trim().max(20).optional(), // Refer a friend: the invite code, used only when a new account is made
+  heardFrom: z.string().trim().max(80).optional(),
+  acquisition: acquisitionSchema, // used only when a new account is made
 });
+
+/** "How did you hear about joinStudy?", asked once of people who signed up before we asked at signup. */
+export const heardFromSchema = z.object({ heardFrom: z.string().trim().min(1, 'Choose one.').max(80) });
 
 export const resendVerificationSchema = z.object({ email, accountType: accountType.optional() });
 

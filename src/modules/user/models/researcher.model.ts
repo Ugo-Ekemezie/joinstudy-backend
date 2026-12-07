@@ -1,5 +1,6 @@
 import { Schema, model, InferSchemaType } from 'mongoose';
 import { accountFields, hideSecrets } from './account.fields';
+import { signupProps, trackMilestones } from '../../../utils/analytics';
 
 const researcherSchema = new Schema(
   {
@@ -77,6 +78,18 @@ const researcherSchema = new Schema(
 );
 
 hideSecrets(researcherSchema);
+
+// Product analytics: the researcher journey, recorded as it happens (see utils/analytics.ts).
+const orgProps = (d: any) => ({ organization_type: d.organizationType, academic_role: d.institutionVerification?.academicRole });
+trackMilestones(researcherSchema, (d) => d._id, [
+  { event: 'signed up', created: true, props: (d) => ({ ...signupProps(d, 'researcher'), signup_button: d.signupIntent?.source, first_method: d.signupIntent?.method }), set: (d) => ({ ...signupProps(d, 'researcher'), signed_up_at: new Date().toISOString() }) },
+  { event: 'email confirmed', path: 'isVerified', props: () => ({ user_type: 'researcher' }) },
+  { event: 'profile completed', path: 'isCompleteProfile', props: (d) => ({ user_type: 'researcher', ...orgProps(d), heard_from: d.heardFrom }), set: (d) => ({ ...orgProps(d), country: d.country, heard_from: d.heardFrom }) },
+  { event: 'organisation verification requested', path: 'institutionVerification.status', to: ['pending'], props: (d) => ({ method: d.institutionVerification?.method, ...orgProps(d) }) },
+  { event: 'organisation verified', path: 'institutionVerification.status', to: ['verified'], props: (d) => ({ method: d.institutionVerification?.method, decided_by: d.institutionVerification?.decidedBy === 'automatic' ? 'automatic' : 'team', ...orgProps(d) }), set: () => ({ organisation_verified: true }) },
+  { event: 'heard from answered', path: 'heardFrom', props: (d) => ({ heard_from: d.heardFrom }), set: (d) => ({ heard_from: d.heardFrom }) },
+  { event: 'account closed', path: 'closedAt', props: () => ({ user_type: 'researcher' }) },
+]);
 
 export type Researcher = InferSchemaType<typeof researcherSchema>;
 export const ResearcherModel = model('Researcher', researcherSchema);

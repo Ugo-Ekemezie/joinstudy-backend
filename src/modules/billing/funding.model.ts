@@ -1,4 +1,5 @@
 import { Schema, model, Types } from 'mongoose';
+import { trackMilestones } from '../../utils/analytics';
 
 /**
  * Stage 5: money paid in for one study (by card or invoice). A study can have more than one
@@ -41,5 +42,11 @@ const fundingSchema = new Schema(
     },
   }
 );
+
+// Product analytics: money in, for the researcher who paid (see utils/analytics.ts).
+trackMilestones(fundingSchema, (d) => d.researcherId, [
+  { event: 'study paid', path: 'status', to: ['paid'], props: (d) => ({ study_id: String(d.surveyId), purpose: d.purpose, amount: d.amount, credit_used: d.creditUsed, currency: d.currency, provider: d.provider }) },
+  { event: 'payment refunded', path: 'status', to: ['refunded'], props: (d) => ({ study_id: String(d.surveyId), amount: d.amount, currency: d.currency }) },
+]);
 
 export const FundingModel = model('Funding', fundingSchema);

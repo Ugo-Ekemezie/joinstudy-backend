@@ -1,4 +1,5 @@
 import { Schema } from 'mongoose';
+import { acquisitionField } from '../../../utils/attribution';
 
 /** Fields shared by participant and researcher accounts. Secrets are never selected by default. */
 export const accountFields = {
@@ -30,9 +31,13 @@ export const accountFields = {
   resetTokenExpires: { type: Date, default: null, select: false },
   isCompleteProfile: { type: Boolean, default: false },
   lastLoginAt: { type: Date },
+  // The last day this person used joinStudy while signed in (set at most once a day; see utils/activity.ts).
+  lastSeenAt: { type: Date, index: true },
   // Refer a friend: this person's own code (made the first time they open the Refer page) and who invited them.
   referralCode: { type: String, trim: true, uppercase: true, index: { unique: true, sparse: true } },
   referredBy: { type: Schema.Types.ObjectId },
+  // Where this account came from (first touch, sent by the browser at signup); see utils/attribution.ts.
+  acquisition: acquisitionField,
 };
 
 /** Removes secrets when a document is turned into JSON for an API response. */

@@ -1,3 +1,4 @@
+import { track } from '../../utils/analytics';
 import { assertAiEvaluationAllowed, AI_METHOD } from './ai-access';
 import { assertCanTakeStudies } from '../verification/gate';
 import { isValidObjectId, Types } from 'mongoose';
@@ -295,6 +296,7 @@ export class SurveyService {
           { $setOnInsert: { researcherId: survey.userId, status: 'screened-out', screenerAnswers: answers, amount: 0, currency: survey.currency } },
           { upsert: true }
         );
+        track(participantId, 'screened out', { study_id: String(survey._id) });
         throw new AppError('Thanks. This study is looking for a different group of people this time.', 403, 'screened_out');
       }
     }

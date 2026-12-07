@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyAccessToken, UserType } from '../utils/jwt';
+import { markSeen } from '../utils/activity';
 
 /**
  * Checks the Bearer access token.
@@ -7,7 +8,7 @@ import { verifyAccessToken, UserType } from '../utils/jwt';
  * `message.name` to decide between refreshing ("TokenExpiredError") and signing out ("JsonWebTokenError").
  */
 /** Things anyone can do for themselves, whatever their role in the workspace they're looking at. */
-const PERSONAL = /^\/api\/(researchers\/me\/(account|email|password|email-prefs|close|workspaces)|team\/(invite\/[^/]+\/accept|leave))/;
+const PERSONAL = /^\/api\/(researchers\/me\/(account|email|password|email-prefs|close|workspaces|heard-from)|team\/(invite\/[^/]+\/accept|leave))/;
 /** Paying and managing the team: owners and admins only. */
 const MONEY_OR_TEAM = /\/(launch\/pay|launch\/cancel-invoice|launch\/refund|live\/add-places|finish\/return-to)$|^\/api\/(billing\/test-confirm|researchers\/me\/(team|billing|profile|verification)|team\/(invite|members))/;
 
@@ -62,6 +63,7 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
       message: { name, message: err?.message || 'Invalid token' },
     });
   }
+  markSeen(req.user.id, req.user.userType); // still the person here, before any switch to a workspace
   if (req.user.userType === 'participant') return participantSession(req, res, next);
   return enterWorkspace(req, res, next);
 }

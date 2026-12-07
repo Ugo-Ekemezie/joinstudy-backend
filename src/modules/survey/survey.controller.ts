@@ -4,6 +4,7 @@ import { apiSuccessResponse } from '../../utils/apiResponse';
 import { SurveyService } from './survey.service';
 import * as plan from './plan.service';
 import * as launch from '../billing/launch.service';
+import { track } from '../../utils/analytics';
 
 const service = new SurveyService();
 const status = (req: Request) => (typeof req.query.status === 'string' && req.query.status ? req.query.status : undefined);
@@ -87,6 +88,8 @@ export const deleteDraft = asyncHandler(async (req: Request, res: Response) => {
 
 export const savePlanStep = asyncHandler(async (req: Request, res: Response) => {
   const { view, fields } = await plan.saveStep(req.user!.id, req.params.id, req.params.step as any, req.body.data || {}, !!req.body.final);
+  // Where researchers slow down while setting up a study (the planner's steps), for everyone, not only browsers that allow analytics.
+  track(req.user!.id, 'study step saved', { study_id: req.params.id, step: req.params.step, final: !!req.body.final, by: req.user!.selfId === req.user!.id ? 'owner' : 'team member' });
   apiSuccessResponse(res, 'Saved.', { ...view, fields });
 });
 

@@ -5,6 +5,7 @@ import { comparePassword, hashPassword, matchesHash, randomOtp, randomToken, sha
 import { emails, sendMail } from '../../../utils/mailer';
 import { issueTokens, UserType, verifyRefreshToken } from '../../../utils/jwt';
 import { GoogleProfile, verifyFirebaseIdToken } from '../../../utils/firebase';
+import { toAcquisition } from '../../../utils/attribution';
 
 export const SECRETS =
   '+password +verificationToken +verificationTokenExpires +verificationSentAt +otp +otpExpires +otpAttempts +resetToken +resetTokenExpires';
@@ -55,8 +56,18 @@ export class AuthService {
     }
   }
 
+  /** Where the account came from. The channel is corrected if the invite code turned out not to count. */
+  private async fixReferralChannel(user: any, ref: unknown) {
+    if (!ref || user.acquisition?.channel !== 'referral') return;
+    const fresh: any = await this.model.findById(user._id).select('referredBy acquisition');
+    if (fresh && !fresh.referredBy) {
+      const a = fresh.acquisition?.toObject?.() ?? fresh.acquisition ?? {};
+      await this.model.updateOne({ _id: user._id }, { $set: { acquisition: toAcquisition({ ...a, channel: undefined }, false) } });
+    }
+  }
+
   async register(input: Record<string, any>) {
-    const { ref, ...data } = input;
+    const { ref, acquisition, ...data } = input;
     const email = normal(data.email);
     const existing = await this.model.findOne({ email });
     if (existing) {
@@ -68,8 +79,10 @@ export class AuthService {
       signupPlatform: 'email',
       password: await hashPassword(data.password),
       isVerified: !env.REQUIRE_EMAIL_VERIFICATION,
+      acquisition: toAcquisition(acquisition, Boolean(ref)),
     });
     await this.afterSignup(user, ref);
+    await this.fixReferralChannel(user, ref);
     if (env.REQUIRE_EMAIL_VERIFICATION) await this.sendVerification(user);
     return user.toJSON();
   }
@@ -163,7 +176,7 @@ export class AuthService {
   }
 
   /** Signs in with Google, creating the account when there is none. */
-  async googleAuthWithProfile(g: GoogleProfile, extra: Record<string, unknown> = {}, ref?: unknown) {
+  async googleAuthWithProfile(g: GoogleProfile, extra: Record<string, unknown> = {}, ref?: unknown, acquisition?: any) {
     let user = await this.model.findOne({ email: g.email });
     let created = false;
     if (!user) {
@@ -177,8 +190,10 @@ export class AuthService {
         signupPlatform: 'google',
         isVerified: true,
         image: g.imageUrl ? { imageUrl: g.imageUrl } : undefined,
+        acquisition: toAcquisition(acquisition, Boolean(ref)),
       });
       await this.afterSignup(user, ref);
+      await this.fixReferralChannel(user, ref);
     } else {
       if (!user.googleId) user.googleId = g.googleId;
       if (!user.isVerified && g.emailVerified) user.isVerified = true;

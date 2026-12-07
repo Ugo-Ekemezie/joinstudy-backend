@@ -58,6 +58,9 @@ export async function exportData(id: string) {
       createdAt: p.createdAt,
       agreedTermsAt: p.agreedTermsAt || null,
       lastLoginAt: p.lastLoginAt || null,
+      lastSeenAt: p.lastSeenAt || null,
+      // How they found joinStudy (first visit and "How did you hear about us?").
+      foundUs: { heardFrom: p.heardFrom || null, firstVisit: p.acquisition?.channel ? (({ _id, ...a }: any) => a)(p.acquisition.toObject ? p.acquisition.toObject() : p.acquisition) : null },
       emails: { studies: Boolean(p.receivesUpdates), messages: p.emailPrefs?.messages !== false, news: p.emailPrefs?.news === true },
     },
     profile: p.profile ? (({ parts, ...rest }: any) => rest)(p.profile.toObject ? p.profile.toObject() : p.profile) : null,
@@ -175,7 +178,7 @@ export async function closeAccount(id: string, input: { password?: string; giveU
         $set: { email: `closed+${id}@joinstudy.invalid`, firstName: 'Closed', lastName: 'account', closedAt: now, signedOutAt: now, receivesUpdates: false, isVerified: false, 'verification.status': 'none' },
         $unset: {
           password: 1, googleId: 1, image: 1, profile: 1, linkedin: 1, linkedinState: 1, payout: 1, payoutDetails: 1, payoutHoldUntil: 1,
-          pendingEmail: 1, emailChangeToken: 1, emailChangeExpires: 1, emailPrefs: 1, country: 1, lastLoginAt: 1,
+          pendingEmail: 1, emailChangeToken: 1, emailChangeExpires: 1, emailPrefs: 1, country: 1, lastLoginAt: 1, lastSeenAt: 1,
           'verification.identityHash': 1, 'verification.idLast2': 1, 'verification.sessionId': 1, 'verification.issuingState': 1,
           'verification.reviewNote': 1,
           // Older records from the phone-code and selfie steps.

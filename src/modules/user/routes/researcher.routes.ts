@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import AppError from '../../../error-helpers/appError';
 import { validate } from '../../../middlewares/validate';
 import { authMiddleware, requireRole } from '../../../middlewares/auth.middleware';
 import { authLimiter } from '../../../middlewares/rateLimiter.middleware';
@@ -17,7 +18,7 @@ import { dashboardStats } from '../../survey/survey.controller';
 import { asyncHandler } from '../../../utils/asyncHandler';
 import { apiSuccessResponse } from '../../../utils/apiResponse';
 import * as setup from '../services/setup.service';
-import { academicRoleSchema, profileSchema, staffLinkSchema, workEmailCodeSchema, workEmailSchema } from '../user.validation';
+import { heardFromSchema, academicRoleSchema, profileSchema, staffLinkSchema, workEmailCodeSchema, workEmailSchema } from '../user.validation';
 import { researcherWallet } from '../../wallet/wallet.controller';
 import { foundingLab, homeSummary } from '../services/home.service';
 import { foundingLabSchema } from '../user.validation';
@@ -38,6 +39,15 @@ router.post('/auth/reset-password', authLimiter, validate(resetPasswordSchema), 
 router.post('/auth/complete-profile', ...researcherOnly, validate(completeResearcherProfileSchema), completeResearcherProfile);
 router.get('/me', ...researcherOnly, c.me);
 
+// "How did you hear about joinStudy?": asked once of researchers who didn't answer it in setup.
+router.put('/me/heard-from', ...researcherOnly, validate(heardFromSchema), asyncHandler(async (req: any, res: any) => {
+  const { ResearcherModel } = await import('../models/researcher.model');
+  const r: any = await ResearcherModel.findById(req.user.selfId || req.user.id);
+  if (!r) throw new AppError('Account not found.', 404);
+  r.heardFrom = req.body.heardFrom;
+  await r.save();
+  apiSuccessResponse(res, 'Thanks!', { heardFrom: r.heardFrom });
+}));
 // Stage 2: account setup (2.1) and institution verification (2.2)
 router.put('/me/profile', ...researcherOnly, validate(profileSchema), asyncHandler(async (req: any, res: any) => {
   const data = await setup.saveProfile(req.user.id, req.body);
