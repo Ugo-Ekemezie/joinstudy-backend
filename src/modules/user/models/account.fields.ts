@@ -38,6 +38,8 @@ export const accountFields = {
   referredBy: { type: Schema.Types.ObjectId },
   // Where this account came from (first touch, sent by the browser at signup); see utils/attribution.ts.
   acquisition: acquisitionField,
+  // Suspended by the joinStudy team (admin dashboard): can't sign in, and current sessions end. Never sent to the person.
+  suspension: { at: Date, reason: String, by: String },
 };
 
 /** Removes secrets when a document is turned into JSON for an API response. */
@@ -45,7 +47,7 @@ export const hideSecrets = (schema: Schema) => {
   schema.set('toJSON', {
     virtuals: true,
     transform: (_doc: unknown, ret: Record<string, unknown>) => {
-      for (const k of ['password', 'verificationToken', 'verificationTokenExpires', 'verificationSentAt', 'otp', 'otpExpires', 'otpAttempts', 'resetToken', 'resetTokenExpires', 'institutionCode', 'institutionCodeExpires', 'institutionCodeAttempts', 'institutionCodeSentAt', 'emailChangeToken', 'emailChangeExpires', '__v', 'id']) delete ret[k];
+      for (const k of ['password', 'verificationToken', 'verificationTokenExpires', 'verificationSentAt', 'otp', 'otpExpires', 'otpAttempts', 'resetToken', 'resetTokenExpires', 'institutionCode', 'institutionCodeExpires', 'institutionCodeAttempts', 'institutionCodeSentAt', 'emailChangeToken', 'emailChangeExpires', 'suspension', '__v', 'id']) delete ret[k];
       const v = ret.verification as Record<string, unknown> | undefined;
       if (v) for (const k of ['identityHash', 'sessionId', 'phoneHash', 'pending', 'sends', 'selfieSession']) delete v[k];
       const li = ret.linkedin as Record<string, unknown> | undefined;

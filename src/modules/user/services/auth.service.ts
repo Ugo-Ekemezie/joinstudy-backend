@@ -43,6 +43,7 @@ export class AuthService {
   }
 
   private session(user: any) {
+    if (user.suspension?.at) throw new AppError(SUSPENDED, 403, 'account_suspended');
     return { ...issueTokens({ id: String(user._id), userType: this.userType, sid: randomToken(8) }), user: user.toJSON(), userType: this.userType };
   }
 
@@ -270,6 +271,9 @@ export class AuthService {
   }
 }
 
+/** Shown when a suspended account tries to sign in (the reason stays with the team). */
+export const SUSPENDED = 'This account is on hold. Contact hello@joinstudy.io if you think this is a mistake.';
+
 /** Issues a new access token from a refresh token. Works for both account types. */
 export async function refreshAccessToken(refreshToken?: string) {
   if (!refreshToken) throw new AppError('Please sign in again.', 401, 'signed_out');
@@ -286,7 +290,8 @@ export async function refreshAccessToken(refreshToken?: string) {
   // Stage 9: changing the password (or closing the account) signs out every other session.
   if (p.userType === 'researcher') {
     const { ResearcherModel } = await import('../models/researcher.model');
-    const r: any = await ResearcherModel.findById(p.id).select('passwordChangedAt closedAt');
+    const r: any = await ResearcherModel.findById(p.id).select('passwordChangedAt closedAt suspension');
+    if (r?.suspension?.at) throw new AppError(SUSPENDED, 403, 'account_suspended');
     if (!r || r.closedAt || (r.passwordChangedAt && (p.iat || 0) * 1000 < new Date(r.passwordChangedAt).getTime() - 1000)) {
       throw new AppError('Please sign in again.', 401, 'signed_out');
     }

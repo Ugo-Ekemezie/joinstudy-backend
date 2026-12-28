@@ -142,8 +142,8 @@ export async function wantsMessageEmails(participantId: unknown) {
 
 /** Whether this participant's token is still good: not closed, and not signed out after it was issued (unless it's the kept sign-in). */
 export async function sessionStillValid(id: string, issuedAtSeconds?: number, sid?: string, issuedAtMs?: number) {
-  const p: any = await ParticipantModel.findById(id).select('closedAt signedOutAt keepSession');
-  if (!p || p.closedAt) return false;
+  const p: any = await ParticipantModel.findById(id).select('closedAt signedOutAt keepSession suspension');
+  if (!p || p.closedAt || p.suspension?.at) return false;
   if (!p.signedOutAt || (sid && sid === p.keepSession)) return true;
   const cutoff = new Date(p.signedOutAt).getTime();
   // Newer tokens carry the time in milliseconds; older ones only whole seconds, so those must be from a later second.
